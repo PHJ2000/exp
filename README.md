@@ -15,11 +15,16 @@ Codex CLI에 붙여 쓰는 Windows용 로컬 받아쓰기 프로젝트입니다.
 
 ### `meeting-summary-tool/`
 
-로컬 우선 회의 요약 도구 기획과 초기 MVP 준비를 위한 디렉토리입니다.
+**회의첩**은 음성, 자막이나 회의 메모로 근거가 있는 회의록과 담당자별 할 일을 만드는 로컬 앱입니다. 예제는 모델 없이 사용할 수 있습니다.
 
-- 오디오 파일 업로드 후 로컬 STT, 선택적 화자 분리, 요약, 결정사항, 액션 아이템 생성까지를 목표로 합니다.
-- 현재는 제품 방향, MVP 범위, 기술 선택, 다음 작업 항목을 문서로 정리한 단계입니다.
-- 상세 문서: [`meeting-summary-tool/README.md`](./meeting-summary-tool/README.md)
+~~~sh
+cd meeting-summary-tool
+python scripts/package.py
+python dist/meeting-book.pyz
+~~~
+
+- [사용 방법과 설치 안내](./meeting-summary-tool/README.md)
+- [텍스트 예제](./meeting-summary-tool/samples/launch.txt)
 
 ### `experiments/`
 
@@ -64,7 +69,7 @@ Codex CLI에 붙여 쓰는 Windows용 로컬 받아쓰기 프로젝트입니다.
 ## 어디부터 보면 되나
 
 - 실제 받아쓰기 본체 파일은 `codex-dictation/` 아래에 있습니다.
-- 회의 요약 도구 기획은 `meeting-summary-tool/`부터 보면 됩니다.
+- 회의록과 후속 작업 관리는 `meeting-summary-tool/`부터 보면 됩니다.
 - 실험 결과나 재현 스크립트는 `experiments/`에서 보면 됩니다.
 - 외부 프로젝트나 서드파티 소스는 `external/`에 따로 보관합니다.
 
@@ -82,5 +87,5 @@ Codex CLI에 붙여 쓰는 Windows용 로컬 받아쓰기 프로젝트입니다.
 나중에 `main` 쪽으로 가져갈 때는 기본적으로 아래 세 단위를 기준으로 보면 됩니다.
 
 - `codex-dictation/`: 실제 제품화에 가까운 받아쓰기 프로젝트
-- `meeting-summary-tool/`: 회의 요약 도구 기획과 초기 MVP 준비
+- `meeting-summary-tool/`: 로컬 회의록과 할 일 관리
 - `experiments/`: 검증용 스크립트와 결과물

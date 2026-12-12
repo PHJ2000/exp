@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>회의첩 · 내 회의록</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">본문으로 이동</a>
+    <div id="shell">
+      <aside id="rail">
+        <div class="brand">
+          <img src="/icon.svg" alt="" width="36" height="36" /><b>회의첩</b>
+        </div>
+        <nav aria-label="작업 공간">
+          <button class="primary" data-do="new">
+            <i data-icon="plus"></i>새 회의
+          </button>
+          <button data-do="library">
+            <i data-icon="book"></i>회의록 <span id="count"></span>
+          </button>
+          <button data-do="tasks">
+            <i data-icon="check"></i>할 일 <span id="openCount"></span>
+          </button>
+          <button data-do="archived"><i data-icon="archive"></i>보관함</button>
+        </nav>
+        <section class="recent">
+          <h2>최근 기록</h2>
+          <div id="recent"></div>
+        </section>
+        <div class="bottom">
+          <button data-do="import">
+            <i data-icon="restore"></i>백업 불러오기
+          </button>
+          <button data-do="help"><i data-icon="help"></i>사용 방법</button>
+          <p class="local"><i data-icon="lock"></i>이 PC에만 저장</p>
+        </div>
+      </aside>
+      <div class="content">
+        <header>
+          <div class="crumb">
+            <span id="place">내 회의록</span
+            ><span id="saveState" role="status"></span>
+          </div>
+          <div id="actions"></div>
+        </header>
+        <main id="main" tabindex="-1"><p>저장소 여는 중…</p></main>
+        <footer>
+          <button data-do="import">백업 불러오기</button
+          ><button data-do="help">사용 방법</button><span>로컬 저장</span>
+        </footer>
+      </div>
+    </div>
+    <div id="alert" role="alert" hidden></div>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="modal" aria-labelledby="modalTitle">
+      <div id="modalBody"></div>
+    </dialog>
+    <input type="file" id="restoreFile" accept=".json" hidden />
+  </body>
+</html>

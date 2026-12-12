@@ -45,6 +45,15 @@ def _clock(seconds):
     return f"{h:02}:{m:02}:{s:02} "
 
 
+def _yaml_value(value):
+    return (
+        json.dumps(value, ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
 def markdown(record, *, include_transcript=True):
     r = clean_record(record)
     meta = {
@@ -59,7 +68,7 @@ def markdown(record, *, include_transcript=True):
     }
     lines = [
         "---",
-        *[f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in meta.items()],
+        *[f"{k}: {_yaml_value(v)}" for k, v in meta.items()],
         "---",
         "",
         "# " + _escape(r["title"]),

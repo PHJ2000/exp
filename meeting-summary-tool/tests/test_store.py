@@ -1,0 +1,189 @@
+import json
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
+from pathlib import Path
+from unittest.mock import patch
+
+from meeting_summary_tool.cli import build_parser
+from meeting_summary_tool.server import Book
+from meeting_summary_tool.store import Conflict, Library, Missing
+from meeting_summary_tool.stt.transcribe import TranscriptionError
+from tests.test_workflow import sample
+
+
+class Persistence(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.lib = Library(self.root)
+
+    def test_roundtrip_and_new_copy(self):
+        record = self.lib.create(sample())
+        another = self.lib.create(record["doc"])
+        self.assertNotEqual(record["id"], another["id"])
+        fresh = Library(self.root)
+        self.assertEqual(len(fresh.list()), 2)
+        self.assertEqual(fresh.read(record["id"]), record)
+        self.assertNotIn("segments", fresh.list()[0])
+
+    def test_stale_editor_loses_no_updates(self):
+        item = self.lib.create(sample())
+        barrier = threading.Barrier(2)
+
+        def save(name):
+            barrier.wait()
+            try:
+                self.lib.change(
+                    item["id"], item["rev"], "save", {**item["doc"], "title": name}
+                )
+                return name
+            except Conflict:
+                return None
+
+        with ThreadPoolExecutor(2) as pool:
+            winner = [w for w in pool.map(save, ["A", "B"]) if w]
+        final = self.lib.read(item["id"])
+        self.assertEqual([final["doc"]["title"]], winner)
+        self.assertEqual(final["rev"], 2)
+
+    def test_archive_restore_then_delete(self):
+        item = self.lib.create(sample())
+        uid = item["id"]
+        with self.assertRaises(Conflict):
+            self.lib.change(uid, 1, "delete")
+        self.lib.change(uid, 1, "archive")
+        self.assertTrue(self.lib.read(uid)["archived"])
+        with self.assertRaises(Conflict):
+            self.lib.change(uid, 2, "save", sample())
+        self.lib.change(uid, 2, "restore")
+        self.assertFalse(self.lib.read(uid)["archived"])
+        self.lib.change(uid, 3, "archive")
+        self.lib.change(uid, 4, "delete")
+        with self.assertRaises(Missing):
+            self.lib.read(uid)
+
+    def test_bad_update_does_not_damage_db(self):
+        item = self.lib.create(sample())
+        with self.assertRaises(ValueError):
+            self.lib.change(item["id"], item["rev"], "save", {})
+        self.assertEqual(item, self.lib.read(item["id"]))
+
+
+class ServerTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        args = build_parser().parse_args(
+            ["--serve", "--workspace", folder.name, "--offline"]
+        )
+        self.server = Book(args)
+        t = threading.Thread(
+            target=self.server.serve_forever,
+            kwargs={"poll_interval": 0.01},
+            daemon=True,
+        )
+        t.start()
+        self.addCleanup(t.join, 2)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.headers = {
+            "Content-Type": "application/json",
+            "X-Book-Key": self.server.token,
+            "Origin": self.server.origin,
+        }
+
+    def call(self, params=None, *, headers=None, path="/api", body=None, method="POST"):
+        connection = HTTPConnection("127.0.0.1", self.server.server_port, timeout=4)
+        self.addCleanup(connection.close)
+        data = body if body is not None else json.dumps(params).encode()
+        connection.request(
+            method, path, data, headers={**self.headers, **(headers or {})}
+        )
+        reply = connection.getresponse()
+        raw = reply.read()
+        if reply.getheader("Content-Type", "").startswith("application/json"):
+            raw = json.loads(raw)
+        return reply.status, raw, reply.headers
+
+    def test_static_py_resources(self):
+        for asset in ["/", "/app.js", "/style.css", "/icon.svg"]:
+            status, body, headers = self.call(method="GET", path=asset)
+            self.assertEqual(status, 200)
+            self.assertNotIn(self.server.token.encode(), body)
+            self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+            self.assertEqual(headers["Cache-Control"], "no-store")
+
+    def test_requests_require_current_session(self):
+        for extra in (
+            {"Host": "elsewhere.invalid"},
+            {"Origin": "https://example.invalid"},
+            {"Origin": "null"},
+            {"X-Book-Key": ""},
+        ):
+            self.assertEqual(self.call({"action": "list"}, headers=extra)[0], 403)
+        self.assertEqual(self.call(method="GET", path="/meetings.sqlite3")[0], 404)
+
+    def test_validation(self):
+        self.assertEqual(self.call(body=b"{bad")[0], 400)
+        self.assertEqual(self.call({"action": "import", "doc": {}})[0], 400)
+        self.assertEqual(
+            self.call({"action": "list"}, headers={"Content-Type": "text/plain"})[0],
+            415,
+        )
+        self.assertEqual(
+            self.call(headers={"Content-Length": str(20 * 1024**2)})[0], 413
+        )
+        self.assertEqual(self.call({"action": "read", "id": "z" * 32})[0], 400)
+
+    def test_workflow(self):
+        status, item, _ = self.call(
+            {
+                "action": "create",
+                "title": "이번 회의",
+                "date": "2026-05-10",
+                "body": "하영: 내일 확인할게요.",
+            }
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(item["doc"]["tasks"][0]["due"], "2026-05-11")
+        self.assertEqual(self.call({"action": "save", **item})[0], 200)
+        self.assertEqual(self.call({"action": "save", **item})[0], 409)
+        self.assertEqual(self.call({"action": "list"})[1]["items"][0]["rev"], 2)
+        self.assertIn(
+            "발언 원문",
+            self.call({"action": "markdown", "doc": item["doc"], "full": True})[1][
+                "file"
+            ],
+        )
+        self.assertNotIn(
+            "발언 원문",
+            self.call({"action": "markdown", "doc": item["doc"]})[1]["file"],
+        )
+
+    def test_audio_cleanup_on_failure(self):
+        paths = []
+
+        def fake(path, **kwargs):
+            paths.append(path)
+            self.assertEqual(path.read_bytes(), b"sample")
+            self.assertTrue(kwargs["offline"])
+            raise TranscriptionError("test failure")
+
+        with patch("meeting_summary_tool.server.transcribe_audio", side_effect=fake):
+            status, _, _ = self.call(
+                path="/audio",
+                body=b"sample",
+                headers={
+                    "X-Media-Suffix": ".wav",
+                    "X-Metadata": '{"title":"test","date":"2026-01-01"}',
+                },
+            )
+            self.assertEqual(status, 422)
+        self.assertFalse(paths[0].exists())
+        self.assertFalse(paths[0].parent.exists())
+        self.assertFalse(self.server.audio.locked())
+        self.assertEqual(self.server.library.list(), [])

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "meeting-summary-tool"
-version = "0.1.0"
-description = "Local-first meeting summary tool prototype."
+version = "0.3.0"
+description = "회의첩 - 로컬 회의록, 원문 근거와 후속 작업"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
@@ -18,3 +18,9 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[project.optional-dependencies]
+audio = ["faster-whisper>=1.2.1,<2", "av>=14,<20", "numpy>=1.26,<3"]
+
+[tool.setuptools.package-data]
+meeting_summary_tool = ["web/*"]

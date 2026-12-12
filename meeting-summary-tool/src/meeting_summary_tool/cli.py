@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import os
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from meeting_summary_tool.models import AudioInput
-from meeting_summary_tool.pipeline import PipelineExecutionError
-from meeting_summary_tool.pipeline import prepare_pipeline_run
-from meeting_summary_tool.pipeline import run_pipeline
+from meeting_summary_tool.pipeline import (
+    PipelineExecutionError,
+    prepare_pipeline_run,
+    run_pipeline,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -17,12 +21,28 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(
         prog="meeting-summary-tool",
-        description="회의 오디오 파일 입력과 기본 실행 계획을 준비합니다.",
+        description="회의첩 · 로컬 회의록과 할 일",
+    )
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--serve", action="store_true", help="이 PC에서 회의첩 웹 화면 열기"
+    )
+    parser.add_argument("--workspace", type=Path, help="웹 데이터 저장 폴더")
+    parser.add_argument("--port", type=int, default=0, help="로컬 포트 (기본 자동)")
+    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument(
+        "--offline", action="store_true", help="이미 설치한 모델만 사용"
     )
     parser.add_argument(
+        "--whisper-model", default="small", help="Whisper 모델명 또는 폴더"
+    )
+    parser.add_argument("--language", choices=["ko", "en", "auto"], default="ko")
+    parser.add_argument(
+        "--json", action="store_true", help="CLI에서 복원용 JSON도 저장"
+    )
+    mode.add_argument(
         "--input",
-        required=True,
-        help="전사할 오디오 파일 경로",
+        help="음성, 영상 또는 TXT, MD, SRT, VTT, Voicepad JSON",
     )
     parser.add_argument(
         "--title",
@@ -46,8 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--summary-provider",
-        default="mock",
-        choices=["mock", "ollama", "openai"],
+        default="local",
+        choices=["local", "ollama", "mock"],
         help="요약 백엔드 선택",
     )
     parser.add_argument(
@@ -106,7 +126,9 @@ def _render_run_summary(audio_input: AudioInput) -> list[str]:
     return lines
 
 
-def _render_result_summary(markdown_paths: list[Path], warnings: list[str]) -> list[str]:
+def _render_result_summary(
+    markdown_paths: list[Path], warnings: list[str]
+) -> list[str]:
     """Build a user-facing result summary."""
 
     lines = ["meeting-summary-tool 파이프라인 실행이 완료되었습니다."]
@@ -124,9 +146,29 @@ def _render_result_summary(markdown_paths: list[Path], warnings: list[str]) -> l
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI entrypoint."""
 
+    # 일부 Windows 콘솔이 CP1252로 연결되어도 한국어 메시지에서 중단하지 않는다.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and getattr(stream, "encoding", None) not in (
+            "utf-8",
+            "UTF-8",
+        ):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
 
+    if args.offline:
+        os.environ["HF_HUB_OFFLINE"] = "1"
+    if args.summary_provider == "ollama" and not args.summary_model:
+        parser.error("--summary-model로 로컬 Ollama 모델명을 지정하세요.")
+    if args.serve:
+        if not 0 <= args.port <= 65535:
+            parser.error("포트는 0에서 65535 사이여야 합니다.")
+        if args.summary_provider == "mock":
+            parser.error("테스트 전용 mock은 웹에서 사용할 수 없습니다.")
+        from .server import serve
+
+        return serve(args)
     try:
         audio_input = build_audio_input_from_args(args)
     except (FileNotFoundError, ValueError) as exc:
@@ -143,11 +185,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             prepared_run,
             model_provider=args.summary_provider,
             model_name=args.summary_model,
+            language=args.language,
+            offline=args.offline,
+            whisper_model=args.whisper_model,
+            save_json=args.json,
         )
     except PipelineExecutionError as exc:
         parser.exit(status=1, message=f"파이프라인 실행 실패: {exc}\n")
 
-    markdown_paths = [artifact.path for artifact in result.artifacts if artifact.kind == "markdown"]
+    markdown_paths = [artifact.path for artifact in result.artifacts]
     for line in _render_result_summary(markdown_paths, result.warnings):
         print(line)
     return 0

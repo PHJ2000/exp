@@ -1,0 +1,109 @@
+// 선택 검사. 별도 설치한 Playwright와 새 임시 저장소만 사용한다.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { once } = require("node:events");
+const { spawn } = require("node:child_process");
+const { chromium } = require("playwright");
+const root = path.resolve(__dirname, "..");
+async function run() {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "meeting-book-"));
+  const server = spawn(
+    process.env.PYTHON || "python",
+    [
+      "-u",
+      "dist/meeting-book.pyz",
+      "--serve",
+      "--workspace",
+      folder,
+      "--no-browser",
+      "--offline",
+    ],
+    { cwd: root, stdio: ["ignore", "pipe", "inherit"] },
+  );
+  let browser;
+  try {
+    const url = await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error("서버 연결 실패")), 10000);
+      server.on("error", reject);
+      let output = "";
+      server.stdout.on("data", (chunk) => {
+        output += chunk.toString("utf8");
+        const match = output.match(
+          /http:\/\/127\.0\.0\.1:\d+\/#[A-Za-z0-9_-]{40,}/,
+        );
+        if (match) {
+          clearTimeout(timeout);
+          resolve(match[0]);
+        }
+      });
+    });
+    browser = await chromium.launch({
+      channel: process.env.CHROME_CHANNEL || undefined,
+    });
+    for (const width of [1280, 375]) {
+      const p = await browser.newPage({ viewport: { width, height: 850 } });
+      const errors = [];
+      p.on("pageerror", (e) => errors.push(e.message));
+      const act = (name) =>
+        p
+          .locator('[data-do="' + name + '"]:visible')
+          .first()
+          .click();
+      await p.goto(url);
+      await act("new");
+      await act("sample");
+      await p.locator("#title").fill("예제 " + width);
+      await p.locator("#make").click();
+      await p.locator("#summary").waitFor();
+      assert.equal(await p.locator("[data-group=tasks] .entry").count(), 3);
+      assert.equal(await p.locator("[data-group=decisions] .entry").count(), 2);
+      assert.ok(
+        await p.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      await act("source");
+      await p.locator(".segment.focus").waitFor();
+      await p.locator("[data-key=owner]").first().fill("서연");
+      await act("save");
+      await p.getByText("저장됨", { exact: true }).waitFor();
+      await act("tasks");
+      await p.locator("#search").fill("서연");
+      assert.ok(await p.locator("[data-task]").count());
+      await act("library");
+      await p
+        .locator(".listcard .open")
+        .filter({ hasText: "예제 " + width })
+        .first()
+        .click();
+      await act("export");
+      const [file] = await Promise.all([
+        p.waitForEvent("download"),
+        act("backup"),
+      ]);
+      assert.equal(
+        JSON.parse(fs.readFileSync(await file.path(), "utf8")).tasks[0].owner,
+        "서연",
+      );
+      await act("archive");
+      await p.locator("#search").waitFor();
+      assert.deepEqual(errors, []);
+      await p.close();
+      console.log("브라우저 검사 통과", width);
+    }
+  } finally {
+    if (browser) await browser.close();
+    if (server.pid && server.exitCode === null) {
+      const closed = once(server, "exit");
+      server.kill();
+      await closed;
+    }
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+run().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

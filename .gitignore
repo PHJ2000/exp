@@ -8,3 +8,10 @@ codex-dictation/release/
 codex-dictation/codex_dictation.history.jsonl
 codex-dictation/codex_dictation.log
 tmp_*.txt
+meeting-summary-tool/dist/
+meeting-summary-tool/build/
+meeting-summary-tool/outputs/
+*.egg-info/
+*.sqlite3*
+.venv-*/
+node_modules/
