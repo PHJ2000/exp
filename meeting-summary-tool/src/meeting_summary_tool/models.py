@@ -58,9 +58,15 @@ class TranscriptDocument:
         """Render transcript content into line-oriented text."""
 
         if self.segments:
-            return [segment.as_text_line() for segment in self.segments if segment.text.strip()]
+            return [
+                segment.as_text_line()
+                for segment in self.segments
+                if segment.text.strip()
+            ]
         if self.full_text:
-            return [line.strip() for line in self.full_text.splitlines() if line.strip()]
+            return [
+                line.strip() for line in self.full_text.splitlines() if line.strip()
+            ]
         return []
 
     def render_text(self) -> str:
@@ -75,6 +81,7 @@ class DecisionItem:
 
     text: str
     confidence: float | None = None
+    source: int | None = None
 
 
 @dataclass(slots=True)
@@ -85,6 +92,8 @@ class ActionItem:
     confidence: float | None = None
     owner: str | None = None
     due_date: str | None = None
+    source: int | None = None
+    done: bool = False
 
 
 @dataclass(slots=True)

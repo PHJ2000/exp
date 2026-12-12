@@ -2,24 +2,31 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
 from meeting_summary_tool.config import resolve_default_output_dir
-from meeting_summary_tool.io.output_writer import write_markdown_output
-from meeting_summary_tool.models import ActionItem
-from meeting_summary_tool.models import AudioInput
-from meeting_summary_tool.models import DecisionItem
-from meeting_summary_tool.models import PipelineResult
-from meeting_summary_tool.models import SavedArtifact
-from meeting_summary_tool.models import SummaryDocument
-from meeting_summary_tool.stt.transcribe import TranscriptionError
-from meeting_summary_tool.stt.transcribe import transcribe_audio
-from meeting_summary_tool.summarize.backend import SummaryBackend
-from meeting_summary_tool.summarize.backend import SummaryRequest
-from meeting_summary_tool.summarize.backend import SummaryResult
-from meeting_summary_tool.summarize.backend import build_default_backend
+from meeting_summary_tool.io.output_writer import write_markdown_output, write_unique
+from meeting_summary_tool.models import (
+    ActionItem,
+    AudioInput,
+    DecisionItem,
+    PipelineResult,
+    SavedArtifact,
+    SummaryDocument,
+)
+from meeting_summary_tool.stt.transcribe import TranscriptionError, transcribe_audio
+from meeting_summary_tool.summarize.backend import (
+    SummaryBackend,
+    SummaryRequest,
+    SummaryResult,
+    build_default_backend,
+)
+
+from .io.imports import TEXT_TYPES, read_transcript
+from .records import date_value, make_record
 
 
 @dataclass(slots=True)
@@ -56,8 +63,13 @@ def prepare_pipeline_run(audio_input: AudioInput) -> PreparedPipelineRun:
 def _normalized_audio_input(prepared_run: PreparedPipelineRun) -> AudioInput:
     """Apply default values needed for actual execution."""
 
-    meeting_date = prepared_run.audio_input.meeting_date or datetime.now().date().isoformat()
-    meeting_title = prepared_run.audio_input.meeting_title or prepared_run.audio_input.audio_path.stem
+    meeting_date = (
+        prepared_run.audio_input.meeting_date or datetime.now().date().isoformat()
+    )
+    meeting_title = (
+        prepared_run.audio_input.meeting_title
+        or prepared_run.audio_input.audio_path.stem
+    )
     return replace(
         prepared_run.audio_input,
         meeting_title=meeting_title,
@@ -72,7 +84,7 @@ def _build_summary_document(summary_result: SummaryResult) -> SummaryDocument:
     return SummaryDocument(
         summary=summary_result.summary,
         decisions=[
-            DecisionItem(text=item.text, confidence=item.confidence)
+            DecisionItem(text=item.text, confidence=item.confidence, source=item.source)
             for item in summary_result.decisions
         ],
         action_items=[
@@ -81,6 +93,7 @@ def _build_summary_document(summary_result: SummaryResult) -> SummaryDocument:
                 confidence=item.confidence,
                 owner=item.owner,
                 due_date=item.due_date,
+                source=item.source,
             )
             for item in summary_result.action_items
         ],
@@ -93,7 +106,11 @@ def _build_summary_document(summary_result: SummaryResult) -> SummaryDocument:
 def run_pipeline(
     prepared_run: PreparedPipelineRun,
     *,
-    model_provider: str = "mock",
+    model_provider: str = "local",
+    language: str = "ko",
+    whisper_model: str = "small",
+    offline: bool = False,
+    save_json: bool = False,
     model_name: str | None = None,
     summary_backend: SummaryBackend | None = None,
 ) -> PipelineResult:
@@ -103,8 +120,15 @@ def run_pipeline(
     pipeline_warnings = list(prepared_run.warnings)
 
     try:
-        transcript = transcribe_audio(normalized_input.audio_path)
-    except (FileNotFoundError, ValueError, TranscriptionError) as exc:
+        date_value(normalized_input.meeting_date)
+        path = normalized_input.audio_path
+        if path.suffix.lower() in TEXT_TYPES:
+            transcript = read_transcript(path)
+        else:
+            transcript = transcribe_audio(
+                path, model_name=whisper_model, language=language, offline=offline
+            )
+    except (OSError, ValueError, TranscriptionError) as exc:
         raise PipelineExecutionError(str(exc)) from exc
 
     backend = summary_backend or build_default_backend()
@@ -140,4 +164,16 @@ def run_pipeline(
         raise PipelineExecutionError(f"Markdown 저장에 실패했습니다: {exc}") from exc
 
     result.artifacts.append(SavedArtifact(path=output_path, kind="markdown"))
+    if save_json:
+        try:
+            record = make_record(normalized_input, transcript, summary)
+            path = write_unique(
+                output_path.with_suffix(".json"),
+                json.dumps(record, ensure_ascii=False, indent=2) + "\n",
+            )
+            result.artifacts.append(SavedArtifact(path=path, kind="json"))
+        except (OSError, ValueError) as exc:
+            raise PipelineExecutionError(
+                f"Markdown은 {output_path}에 저장했습니다. JSON 저장 실패 ({exc})"
+            ) from exc
     return result

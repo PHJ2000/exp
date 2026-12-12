@@ -1,158 +1,158 @@
-"""Markdown output helpers for meeting-summary-tool."""
+"""검토 가능한 회의록과 복원 가능한 JSON을 기록한다."""
 
 from __future__ import annotations
 
+import html
+import json
+import os
 import re
+import tempfile
+from datetime import date
 from pathlib import Path
 
-from meeting_summary_tool.config import resolve_default_output_dir
-from meeting_summary_tool.models import AudioInput
-from meeting_summary_tool.models import PipelineResult
-from meeting_summary_tool.models import SummaryDocument
-from meeting_summary_tool.models import TranscriptDocument
+from ..config import resolve_default_output_dir
+from ..models import AudioInput, PipelineResult, SummaryDocument, TranscriptDocument
+from ..records import clean_record, date_value, make_record
 
 
-def slugify_title(raw_title: str) -> str:
-    """Normalize a title into a filesystem-friendly slug."""
-
-    normalized = raw_title.strip().replace(" ", "-")
-    normalized = re.sub(r"[^\w\-가-힣]+", "", normalized)
-    normalized = re.sub(r"-{2,}", "-", normalized)
-    return normalized.strip("-") or "meeting-summary"
+def slugify_title(raw_title: str):
+    cleaned = re.sub(r"[^\w가-힣-]+", "-", raw_title.strip())[:52].strip("-")
+    return cleaned or "meeting-summary"
 
 
-def build_output_filename(audio_input: AudioInput) -> str:
-    """Build the default Markdown filename."""
-
-    date_part = audio_input.meeting_date or "undated"
-    title_part = slugify_title(audio_input.meeting_title or audio_input.audio_path.stem)
-    return f"{date_part}-{title_part}.md"
+def build_output_filename(audio_input: AudioInput):
+    day = date_value(audio_input.meeting_date or date.today().isoformat())
+    title = slugify_title(audio_input.meeting_title or audio_input.audio_path.stem)
+    return f"{day}-{title}.md"
 
 
-def resolve_output_path(audio_input: AudioInput) -> Path:
-    """Resolve the final Markdown output path."""
+def resolve_output_path(audio_input: AudioInput):
+    return (
+        audio_input.output_dir or resolve_default_output_dir()
+    ) / build_output_filename(audio_input)
 
-    output_dir = audio_input.output_dir or resolve_default_output_dir()
-    return output_dir / build_output_filename(audio_input)
+
+def _escape(value):
+    text = html.escape(" ".join(value.split()), quote=False)
+    return re.sub(r"([\\\[\]*_~`#|!])", r"\\\1", text)
 
 
-def _render_metadata(audio_input: AudioInput, transcript: TranscriptDocument | None, summary: SummaryDocument | None, output_path: Path) -> list[str]:
-    attendees = audio_input.attendees or []
-    transcript_method = transcript.model_name if transcript and transcript.model_name else ""
-    summary_method = summary.provider if summary and summary.provider else ""
-    speaker_count = 0
-    if transcript:
-        speaker_count = len({segment.speaker for segment in transcript.segments if segment.speaker})
+def _clock(seconds):
+    if seconds is None:
+        return ""
+    m, s = divmod(int(seconds), 60)
+    h, m = divmod(m, 60)
+    return f"{h:02}:{m:02}:{s:02} "
 
+
+def markdown(record, *, include_transcript=True):
+    r = clean_record(record)
+    meta = {
+        "title": r["title"],
+        "date": r["date"],
+        "attendees": r["attendees"],
+        "language": r["language"],
+        "status": "reviewed" if r["reviewed"] else "draft",
+        "transcript_method": r["method"],
+        "summary_method": r["provider"],
+        "speaker_count": len({t["speaker"] for t in r["segments"] if t["speaker"]}),
+    }
     lines = [
         "---",
-        f"title: {audio_input.meeting_title or audio_input.audio_path.stem}",
-        f"date: {audio_input.meeting_date or 'undated'}",
-        f"source_file: {audio_input.audio_path}",
-        f"output_file: {output_path}",
-        "language: ko",
-        "status: draft",
-        f"speaker_count: {speaker_count}",
-        f"duration: {transcript.duration_sec if transcript and transcript.duration_sec is not None else ''}",
-        f"transcript_method: {transcript_method}",
-        "speaker_method: ",
-        f"summary_method: {summary_method}",
+        *[f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in meta.items()],
+        "---",
+        "",
+        "# " + _escape(r["title"]),
+        "",
+        r["date"] + " · " + ("검토 완료" if r["reviewed"] else "검토 전 초안"),
+        "",
+        "참석자  " + _escape(", ".join(r["attendees"]) or "미입력"),
+        "",
     ]
-    if attendees:
-        lines.append("attendees:")
-        lines.extend([f"  - {attendee}" for attendee in attendees])
-    else:
-        lines.append("attendees: []")
-    lines.append("---")
-    return lines
-
-
-def _render_summary_section(summary: SummaryDocument | None) -> list[str]:
-    if summary is None:
-        return ["## 요약", "", "- 요약 결과가 아직 생성되지 않았습니다.", ""]
-
-    lines = ["## 요약", ""]
-    if summary.summary.strip():
-        lines.extend([f"- {line.strip()}" for line in summary.summary.splitlines() if line.strip()])
-    else:
-        lines.append("- 요약 결과가 비어 있습니다.")
-    lines.append("")
-
-    lines.append("## 결정사항")
-    lines.append("")
-    if summary.decisions:
-        lines.extend([f"- {item.text}" for item in summary.decisions])
-    else:
-        lines.append("- 결정사항이 아직 정리되지 않았습니다.")
-    lines.append("")
-
-    lines.append("## 액션 아이템")
-    lines.append("")
-    if summary.action_items:
-        for item in summary.action_items:
-            owner_prefix = f"{item.owner}: " if item.owner else ""
-            lines.append(f"- {owner_prefix}{item.text}")
-    else:
-        lines.append("- 액션 아이템이 아직 정리되지 않았습니다.")
-    lines.append("")
-    return lines
-
-
-def _render_transcript_section(transcript: TranscriptDocument | None) -> list[str]:
-    lines = ["## Transcript", ""]
-    if transcript is None or not transcript.has_content():
-        lines.append("Transcript가 아직 생성되지 않았습니다.")
+    if r["notes"]:
+        lines.extend(
+            ["## 메모", "", *[_escape(t) for t in r["notes"].splitlines()], ""]
+        )
+    lines.extend(
+        [
+            "## 요약",
+            "",
+            *(
+                ["- " + _escape(t) for t in r["summary"].splitlines() if t.strip()]
+                or ["미입력"]
+            ),
+            "",
+        ]
+    )
+    for key, label in (("decisions", "결정사항"), ("tasks", "액션 아이템")):
+        lines.extend(["## " + label, ""])
+        for item in r[key]:
+            ref = item["source"]
+            line = "- "
+            if key == "tasks":
+                line += (
+                    ("[x] " if item["done"] else "[ ] ")
+                    + _escape(item["owner"] or "담당 미정")
+                    + " · "
+                    + (item["due"] or "기한 미정")
+                    + " · "
+                )
+            line += _escape(item["text"])
+            if ref and include_transcript:
+                line += f" [발언 {ref}](#line-{ref})"
+            lines.append(line)
+        if not r[key]:
+            lines.append("등록된 항목이 없습니다.")
         lines.append("")
-        return lines
-
-    if transcript.segments:
-        for segment in transcript.segments:
-            speaker = segment.speaker or "Speaker"
-            lines.append(f"### {speaker}")
-            lines.append("")
-            lines.append(segment.text.strip())
-            lines.append("")
-        return lines
-
-    lines.append(transcript.full_text.strip())
-    lines.append("")
-    return lines
+    if include_transcript:
+        lines.extend(["## 발언 원문", ""])
+        for i, seg in enumerate(r["segments"], 1):
+            lines.append(f'<a id="line-{i}"></a>')
+            lines.append(
+                f"**{i} · {_clock(seg['start'])}{_escape(seg['speaker'] or '화자 미지정')}**  "
+            )
+            lines.extend([_escape(seg["text"]), ""])
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def render_markdown(
     audio_input: AudioInput,
     transcript: TranscriptDocument | None = None,
     summary: SummaryDocument | None = None,
-) -> str:
-    """Render the meeting result as a Markdown document."""
-
-    output_path = resolve_output_path(audio_input)
-    title = audio_input.meeting_title or audio_input.audio_path.stem
-    lines: list[str] = []
-    lines.extend(_render_metadata(audio_input, transcript, summary, output_path))
-    lines.extend(["", f"# {title}", ""])
-    lines.extend(["## 메타데이터", ""])
-    lines.append(f"- 날짜: {audio_input.meeting_date or 'undated'}")
-    lines.append(f"- 참석자: {', '.join(audio_input.attendees) if audio_input.attendees else '미정'}")
-    lines.append(f"- 원본 파일: `{audio_input.audio_path.name}`")
-    lines.append("- 처리 상태: draft")
-    lines.append("")
-    lines.extend(_render_summary_section(summary))
-    lines.extend(_render_transcript_section(transcript))
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def write_markdown_output(result: PipelineResult) -> Path:
-    """Write the rendered Markdown output to disk."""
-
-    output_path = resolve_output_path(result.audio_input)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(
-        render_markdown(
-            audio_input=result.audio_input,
-            transcript=result.transcript,
-            summary=result.summary,
-        ),
-        encoding="utf-8",
+):
+    if not transcript or not transcript.has_content():
+        raise ValueError("발언을 먼저 입력하세요.")
+    return markdown(
+        make_record(audio_input, transcript, summary or SummaryDocument(""))
     )
-    return output_path
+
+
+def write_unique(path: Path, body: str):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, name = tempfile.mkstemp(prefix=".meeting-", dir=path.parent)
+    temp = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as file:
+            file.write(body)
+            file.flush()
+            os.fsync(file.fileno())
+        for n in range(1, 1001):
+            out = path if n == 1 else path.with_stem(f"{path.stem}-{n}")
+            try:
+                if os.name == "nt":
+                    temp.rename(out)
+                else:
+                    os.link(temp, out)
+                return out
+            except FileExistsError:
+                continue
+        raise FileExistsError("같은 제목의 파일이 너무 많습니다.")
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def write_markdown_output(result: PipelineResult):
+    return write_unique(
+        resolve_output_path(result.audio_input),
+        render_markdown(result.audio_input, result.transcript, result.summary),
+    )

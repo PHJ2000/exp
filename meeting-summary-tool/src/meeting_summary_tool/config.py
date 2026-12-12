@@ -14,4 +14,4 @@ def resolve_project_root() -> Path:
 def resolve_default_output_dir() -> Path:
     """Return the default output directory for generated artifacts."""
 
-    return resolve_project_root() / "outputs" / "meeting-summary-tool"
+    return Path.home() / "MeetingBook" / "exports"

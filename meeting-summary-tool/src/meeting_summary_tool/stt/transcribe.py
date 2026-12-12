@@ -1,92 +1,164 @@
-"""Minimal faster-whisper transcription prototype."""
+"""마이크에 접근하지 않고 오디오 파일을 구간별로 전사한다."""
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
-from typing import Any
 
-from meeting_summary_tool.models import TranscriptDocument
-from meeting_summary_tool.models import TranscriptSegment
+from ..io.imports import AUDIO_TYPES
+from ..models import TranscriptDocument, TranscriptSegment
+
+SAMPLE_RATE = 16000
 
 
 class TranscriptionError(RuntimeError):
-    """Raised when transcription cannot complete."""
+    pass
 
 
-def _load_whisper_model(model_name: str, device: str, compute_type: str) -> Any:
-    """Load a WhisperModel instance lazily."""
-
+def _load_whisper_model(model_name, device, compute_type, offline=False):
     try:
         from faster_whisper import WhisperModel
-    except ImportError as exc:  # pragma: no cover - depends on optional package
+    except ImportError as exc:
         raise TranscriptionError(
-            "faster-whisper가 설치되어 있지 않습니다. requirements를 먼저 준비해 주세요."
+            "오디오 전사 기능을 설치해 주세요. 텍스트와 자막은 바로 사용할 수 있습니다."
+        ) from exc
+    try:
+        return WhisperModel(
+            model_name,
+            device=device,
+            compute_type=compute_type,
+            local_files_only=offline,
+        )
+    except Exception as exc:
+        raise TranscriptionError(
+            "모델을 열 수 없습니다. 모델 폴더와 오프라인 옵션을 확인하세요."
         ) from exc
 
-    try:
-        return WhisperModel(model_name, device=device, compute_type=compute_type)
-    except Exception as exc:  # pragma: no cover - external runtime
-        raise TranscriptionError(f"Whisper 모델을 불러오지 못했습니다: {exc}") from exc
+
+class Cancelled(TranscriptionError):
+    pass
 
 
-def _segment_from_whisper(segment: Any) -> TranscriptSegment:
-    """Convert a faster-whisper segment into the shared model."""
+def _audio_chunks(path: Path, stop: threading.Event, *, chunk_seconds: int = 300):
+    """5분씩 나누어 읽고 끝부분의 조용한 구간을 경계로 쓴다."""
+    import av
+    import numpy as np
 
-    return TranscriptSegment(
-        text=(getattr(segment, "text", "") or "").strip(),
-        start_sec=float(getattr(segment, "start", 0.0)),
-        end_sec=float(getattr(segment, "end", 0.0)),
-    )
+    with (
+        path.open("rb") as fp,
+        av.open(fp, options={"protocol_whitelist": "file"}) as media,
+    ):
+        if not media.streams.audio:
+            raise ValueError("오디오 트랙이 없습니다.")
+        track = media.streams.audio[0]
+        length = (track.duration or 0) * float(track.time_base or 0) or (
+            media.duration or 0
+        ) / av.time_base
+        resampler = av.AudioResampler(format="flt", layout="mono", rate=SAMPLE_RATE)
+        pending = []
+        count = 0
+        start = 0
+
+        def frames():
+            for frame in media.decode(track):
+                if stop.is_set():
+                    raise Cancelled
+                frame.pts = None
+                yield from resampler.resample(frame)
+            yield from resampler.resample(None)
+
+        for packet in frames():
+            values = packet.to_ndarray().reshape(-1)
+            pending.append(values)
+            count += values.size
+            if count < chunk_seconds * SAMPLE_RATE:
+                continue
+            samples = np.concatenate(pending)
+            block = SAMPLE_RATE // 20
+            span = min(chunk_seconds // 2, 4) * SAMPLE_RATE
+            edge = chunk_seconds * SAMPLE_RATE
+            cut = edge
+            if span:
+                levels = np.abs(samples[edge - span : edge].reshape(-1, block)).mean(
+                    axis=1
+                )
+                cut = edge - span + int(levels.argmin()) * block + block // 2
+            if start + cut > SAMPLE_RATE * 7200:
+                raise TranscriptionError("2시간 이내의 녹음을 선택하세요.")
+            yield start, samples[:cut], length
+            start += cut
+            pending = [samples[cut:].copy()]
+            count = pending[0].size
+        if start + count > SAMPLE_RATE * 7200:
+            raise TranscriptionError("2시간 이내의 녹음을 선택하세요.")
+        if count:
+            yield start, np.concatenate(pending), length
 
 
 def transcribe_audio(
     audio_path: str | Path,
     *,
-    model_name: str = "small",
-    device: str = "cpu",
-    compute_type: str = "int8",
-    language: str = "ko",
-    beam_size: int = 5,
-    vad_filter: bool = True,
+    model_name="small",
+    device="cpu",
+    compute_type="int8",
+    language="ko",
+    beam_size=3,
+    vad_filter=True,
+    offline=False,
 ) -> TranscriptDocument:
-    """Transcribe an audio file into the shared transcript model."""
-
-    resolved_path = Path(audio_path).expanduser().resolve()
-    if not resolved_path.exists():
-        raise FileNotFoundError(f"입력 파일을 찾을 수 없습니다: {resolved_path}")
-    if not resolved_path.is_file():
-        raise ValueError(f"입력 경로가 파일이 아닙니다: {resolved_path}")
-
-    model = _load_whisper_model(model_name=model_name, device=device, compute_type=compute_type)
-
+    path = Path(audio_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError("녹음 파일을 찾을 수 없습니다.")
+    if not path.stat().st_size or path.suffix.lower() not in AUDIO_TYPES:
+        raise ValueError("녹음 파일의 형식과 크기를 확인해 주세요.")
+    model = _load_whisper_model(model_name, device, compute_type, offline)
+    rows = []
+    duration = 0
+    detected = None if language == "auto" else language
     try:
-        raw_segments, info = model.transcribe(
-            str(resolved_path),
-            language=language,
-            beam_size=beam_size,
-            vad_filter=vad_filter,
+        for start, samples, length in _audio_chunks(path, threading.Event()):
+            if length > 7201:
+                raise TranscriptionError("2시간 이내의 녹음을 선택하세요.")
+            offset = start / SAMPLE_RATE
+            duration = offset + len(samples) / SAMPLE_RATE
+            raw, info = model.transcribe(
+                samples,
+                language=detected,
+                beam_size=beam_size,
+                vad_filter=vad_filter,
+                condition_on_previous_text=False,
+            )
+            for seg in raw:
+                if not seg.text.strip():
+                    continue
+                detected = detected or info.language
+                rows.append(
+                    TranscriptSegment(
+                        text=seg.text.strip(),
+                        start_sec=round(offset + seg.start, 3),
+                        end_sec=round(min(offset + seg.end, duration), 3),
+                    )
+                )
+                if len(rows) > 10000:
+                    raise TranscriptionError(
+                        "발언 구간이 10,000개를 초과합니다. 녹음을 나눠 주세요."
+                    )
+    except TranscriptionError:
+        raise
+    except Exception as exc:
+        raise TranscriptionError(
+            "음성을 읽지 못했습니다. 재생 가능한 오디오인지 확인하세요."
+        ) from exc
+    if not rows:
+        raise TranscriptionError(
+            "발언을 찾지 못했습니다. 녹음 음량과 언어를 확인하세요."
         )
-    except Exception as exc:  # pragma: no cover - external runtime
-        raise TranscriptionError(f"오디오 전사를 실행하지 못했습니다: {exc}") from exc
-
-    segments = [_segment_from_whisper(segment) for segment in raw_segments]
-    full_text = " ".join(segment.text for segment in segments if segment.text).strip()
-    detected_language = getattr(info, "language", language) or language
-    duration_sec = getattr(info, "duration", None)
-
-    warnings: list[str] = []
-    if not segments:
-        warnings.append("전사 결과 세그먼트가 비어 있습니다.")
-    if not full_text:
-        warnings.append("전사 텍스트가 비어 있습니다.")
-
     return TranscriptDocument(
-        source_file=resolved_path,
-        segments=segments,
-        full_text=full_text,
-        language=detected_language,
-        duration_sec=float(duration_sec) if duration_sec is not None else None,
-        model_name=model_name,
+        path,
+        segments=rows,
+        full_text="\n".join(s.text for s in rows),
+        language=detected or "auto",
+        duration_sec=duration,
+        model_name="faster-whisper",
         device=device,
-        warnings=warnings,
     )
