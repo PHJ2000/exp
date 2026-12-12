@@ -1,5 +1,5 @@
 {
-  "input_device": "\ub9c8\uc774\ud06c(3- USB Audio Device)",
+  "input_device": "",
   "sample_rate": 16000,
   "channels": 1,
   "input_gain": 1.0,
@@ -15,6 +15,10 @@
   "paste_last_hotkey": "f9",
   "toggle_output_hotkey": "f10",
   "toggle_enter_hotkey": "f11",
+  "launcher_toggle_hotkey": "f1",
+  "launcher_show_hotkey": "f2",
+  "launcher_hide_hotkey": "f3",
+  "launcher_exit_hotkey": "f4",
   "output_mode": "type",
   "paste_hotkey": "ctrl+v",
   "auto_enter": false,
@@ -27,14 +31,17 @@
   "keep_window_on_top": false,
   "enable_auto_stop": false,
   "auto_stop_silence_seconds": 0.65,
-  "always_listen_enabled": true,
+  "always_listen_enabled": false,
   "always_listen_preroll_seconds": 0.25,
   "voice_trigger_min_rms": 0.018,
   "voice_trigger_ratio": 2.2,
   "voice_trigger_consecutive_blocks": 2,
-  "llm_correction_enabled": true,
+  "llm_correction_enabled": false,
   "llm_profile": "balanced",
   "llm_model": "gemma3:4b",
   "llm_base_url": "http://127.0.0.1:11434",
-  "llm_timeout_seconds": 8.0
+  "llm_timeout_seconds": 8.0,
+  "review_only": true,
+  "history_enabled": false,
+  "allow_remote_llm": false
 }

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from tkinter import messagebox
 
 from codex_dictation_app_commands import AppCommandActionsMixin
 from codex_dictation_app_output import AppOutputMixin
@@ -14,7 +15,7 @@ from codex_dictation_settings import (
     snapshot_audio_profile,
 )
 from codex_dictation_targeting import APP_PID, fg_info, focus_window
-from codex_dictation_utils import filter_history_entries, format_history_entry, read_history_entries
+from codex_dictation_utils import filter_history_entries, format_history_entry, read_history_entries, remove_history
 
 
 class AppActionsMixin(AppCommandActionsMixin, AppOutputMixin, AppStatusMixin):
@@ -38,7 +39,8 @@ class AppActionsMixin(AppCommandActionsMixin, AppOutputMixin, AppStatusMixin):
         self.bools["always_listen_enabled"].set(bool(self.s.always_listen_enabled))
 
     def save_audio_profile(self) -> bool:
-        self.save_from_ui()
+        if self.save_from_ui() is False:
+            return False
         name = normalize_audio_profile_name(self.audio_profile_name.get())
         if not name:
             self.log("Audio profile: 저장할 이름이 비어 있음")
@@ -52,7 +54,8 @@ class AppActionsMixin(AppCommandActionsMixin, AppOutputMixin, AppStatusMixin):
         return True
 
     def apply_selected_audio_profile(self) -> bool:
-        self.save_from_ui()
+        if self.save_from_ui() is False:
+            return False
         name = normalize_audio_profile_name(self.vars["selected_audio_profile"].get())
         profile = self.s.audio_profiles.get(name)
         if not name or not profile:
@@ -104,7 +107,11 @@ class AppActionsMixin(AppCommandActionsMixin, AppOutputMixin, AppStatusMixin):
         if preserve_selection:
             selected = self._selected_history_entry()
             selected_text = str(selected.get("text", "")) if selected else ""
-        entries = read_history_entries(limit=200)
+        try:
+            entries = read_history_entries(limit=200)
+        except OSError:
+            self.history_empty.set("기록을 읽을 수 없습니다. 데이터 폴더를 확인하세요.")
+            return
         self.history_items = filter_history_entries(entries, self.history_query.get(), limit=80)
         self.history_list.delete(0, "end")
         for entry in self.history_items:
@@ -112,7 +119,7 @@ class AppActionsMixin(AppCommandActionsMixin, AppOutputMixin, AppStatusMixin):
         if not self.history_items:
             self.history_empty.set("기록이 없습니다.")
             return
-        self.history_empty.set(f"{len(self.history_items)}개 기록")
+        self.history_empty.set(f"최근 200개에서 찾은 기록 중 {len(self.history_items)}개 표시 · 최대 80개")
         for index, entry in enumerate(self.history_items):
             if selected_text and entry.get("text") == selected_text:
                 self.history_list.selection_set(index)
@@ -120,6 +127,18 @@ class AppActionsMixin(AppCommandActionsMixin, AppOutputMixin, AppStatusMixin):
                 return
         self.history_list.selection_set(0)
         self.history_list.see(0)
+
+    def delete_history(self, *, all_entries=False):
+        entry = None if all_entries else self._selected_history_entry()
+        if not all_entries and not entry:
+            return
+        prompt = "검색 결과 밖의 기록까지 모두 지울까요?" if all_entries else "선택한 기록을 지울까요?"
+        if messagebox.askyesno("기록 삭제", prompt + "\n이 작업은 되돌릴 수 없습니다.", parent=self.root, default="no"):
+            try:
+                remove_history(entry)
+            except (OSError, UnicodeError):
+                messagebox.showerror("기록 삭제", "기록을 변경하지 못했습니다. 파일 상태를 확인하세요.", parent=self.root)
+            self.refresh_history_browser(preserve_selection=False)
 
     def on_history_query_changed(self, *_args) -> None:
         self.refresh_history_browser(preserve_selection=False)

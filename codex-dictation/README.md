@@ -1,5 +1,16 @@
 # Codex Dictation
 
+## 회의첩에서 쓰기
+
+실시간 입력이 필요한 Windows 사용자를 위한 별도 받아쓰기 도구입니다. [Voicepad 0.2의 공통 코드](https://github.com/PHJ2000/voicepad/tree/e4caa374678c7f4140e6a011fab47534f94ce658)에서 검토 모드, 설정 복구, 진단 요약, 기록 관리와 단축키 처리를 반영했습니다. 기존 Codex Dictation 데이터 폴더와 실행 파일 이름을 유지합니다. 두 받아쓰기 앱은 기본 단축키가 겹치므로 동시에 실행하지 마세요.
+
+1. 수동 녹음을 F8로 시작하고 F8로 마칩니다. 새 설치에서는 먼저 검토하기가 켜지고 항상 듣기와 기록 저장은 꺼집니다. 기존 설정에 명시된 항상 듣기는 유지됩니다.
+2. 검토 상태에서는 음성 명령을 실행하거나 다른 창과 클립보드에 자동으로 전달하지 않습니다. 여러 문장이 같은 본문에 차례로 쌓입니다. 발언자 이름을 줄 앞에 넣어 직접 정리할 수 있습니다.
+3. **회의첩용 TXT 저장**으로 현재 본문만 새 파일에 저장합니다. 기존 파일은 덮어쓰지 않습니다. TXT는 평문이므로 보관 위치를 확인하세요.
+4. [회의첩](../meeting-summary-tool/README.md)을 열고 **새 회의**에서 TXT 파일을 선택합니다. 녹음 파일이 이미 있으면 회의첩에서도 직접 열 수 있습니다.
+
+검토를 끄면 현재 창에 자동으로 입력하거나 음성 명령이 실행될 수 있습니다. 명시적인 F9와 기록 탭의 입력은 검토 중에도 동작합니다. AI 교정을 켜면 교정 명령 전에도 본문을 미리 처리할 수 있습니다. 기본 주소는 로컬 Ollama이며 원격 HTTPS 전송은 별도 허용해야 합니다. 새 PC의 마이크, 전역 단축키와 입력 대상은 실제 Windows에서 확인해야 합니다.
+
 Codex CLI와 일반 입력창에서 마이크로 말한 내용을 받아써서 넣기 위한 Windows용 받아쓰기 도구입니다.
 
 기본 설계:
@@ -58,7 +69,7 @@ codex-dictation\dist\CodexDictation.exe
 메모:
 - 런타임 데이터는 기본적으로 `%LOCALAPPDATA%\CodexDictation\` 아래에 저장됩니다.
 - 예전 버전처럼 `exe` 또는 소스 폴더 옆에 `codex_dictation.settings.json`, `codex_dictation.history.jsonl`, `codex_dictation.log`가 남아 있으면 첫 실행 때 새 위치로 이어받습니다.
-- 첫 실행 시 `faster-whisper` 모델이 PC에 없다면 모델 다운로드는 여전히 한 번 필요합니다.
+- 첫 전사 시 `faster-whisper` 모델이 PC에 없다면 모델 다운로드는 여전히 한 번 필요합니다.
 - 전역 핫키는 기존처럼 `tools\AutoHotkey` 또는 `run_codex_hotkeys.bat` 흐름을 같이 쓰는 것이 가장 편합니다.
 
 ## 릴리즈 패키지 만들기
@@ -96,7 +107,7 @@ codex-dictation\release\CodexDictation-win64\
 
 메모:
 - 배포 패키지는 `exe`, 배치 런처, `AutoHotkey` 엔진만 포함하므로 Python 설치가 없어도 실행할 수 있습니다.
-- 첫 실행 시 `faster-whisper` 모델 다운로드는 여전히 한 번 필요할 수 있습니다.
+- 첫 전사 시 `faster-whisper` 모델 다운로드는 여전히 한 번 필요할 수 있습니다.
 - GitHub Releases에는 `CodexDictation-win64.zip` 하나만 올려도 사용자가 필요한 파일을 한 번에 받을 수 있습니다.
 
 ## 실행
@@ -126,7 +137,7 @@ codex-dictation\run_codex_terminal.bat
 1. 앱이 켜지면 상단 제목에 버전이 보이는지 확인합니다.
 2. `Doctor` 버튼 또는 `--doctor` 명령으로 현재 환경을 점검합니다.
 3. `Input Device`가 실제 마이크로 잡혀 있는지 확인합니다.
-4. 항상 듣기나 수동 녹음을 한 번 짧게 실행해 로그에 전사 결과가 남는지 확인합니다.
+4. 항상 듣기나 수동 녹음을 한 번 짧게 실행해 로그에 전사 완료 표시가 있는지 확인합니다.
 5. 로그와 설정 파일 위치는 `%LOCALAPPDATA%\CodexDictation\` 아래를 먼저 봅니다.
 
 대표적으로 확인할 파일:
@@ -155,7 +166,7 @@ codex-dictation\run_codex_terminal.bat
 ## 추천 사용 흐름
 
 1. 텍스트를 넣고 싶은 입력창이나 터미널에 포커스를 둡니다.
-2. 항상 듣기는 기본으로 켜져 있으니 별도 조작 없이 바로 씁니다.
+2. 자동 입력이 필요할 때만 먼저 검토하기를 끄고 F7로 항상 듣기를 켭니다.
 3. 포커스된 창 안에서 실제 입력 포커스나 캐럿이 잡힌 상태면 말이 감지되고, 침묵 뒤에 자동 전사되어 입력됩니다.
 4. 맞으면 `보내`, 틀리면 `지워`, `두 번 지워`, `세 번 지워`, `다 지워`, `전체 비워`, `다시 OO`처럼 말합니다.
 5. 선택된 텍스트가 있으면 `복사`, `잘라`, `다시 OO`로 편집할 수 있고, 저장한 내용은 `붙여넣기`나 `1번 붙여넣기`처럼 다시 넣을 수 있습니다.
@@ -199,8 +210,8 @@ codex-dictation\run_codex_terminal.bat
   - `자동`, `한국어`, `영어`로 STT 언어를 바로 바꿀 수 있습니다.
   - `최대화`, `최소화`, `복원`으로 현재 포커스된 작업 창 상태를 바꿀 수 있습니다.
   - `이스케이프`, `나가기`, `일시정지`, `재생`, `앞으로 감기`, `뒤로 감기`, `세 번 앞으로 감기`, `두 번 뒤로 감기`처럼 미디어 제어 명령도 사용할 수 있습니다.
-- 기록 저장: `%LOCALAPPDATA%\CodexDictation\codex_dictation.history.jsonl`
-- 앱 안의 `History Browser`에서 최근 기록 검색, 불러오기, 다시 붙여넣기를 바로 할 수 있습니다.
+- 기록 저장을 켰을 때: `%LOCALAPPDATA%\CodexDictation\codex_dictation.history.jsonl`
+- 앱 안의 `기록`에서 최근 기록 검색, 불러오기, 다시 붙여넣기를 바로 할 수 있습니다.
 - 설정 저장: `%LOCALAPPDATA%\CodexDictation\codex_dictation.settings.json`
 - 활동 로그: `%LOCALAPPDATA%\CodexDictation\codex_dictation.log`
 - 공유용 마스킹: `python codex-dictation/codex_share_safe.py --input %LOCALAPPDATA%\CodexDictation\codex_dictation.log --output outputs\codex_dictation.log.share-safe`
@@ -213,7 +224,7 @@ codex-dictation\run_codex_terminal.bat
 ## 로컬 LLM 교정
 
 - 목적은 `STT 오인식 후처리`입니다.
-- 기본 동작은 `명령어 우선`, 그리고 사용자가 `정정`을 말했을 때만 AI 교정을 수행하는 방식입니다.
+- AI 교정을 켜면 입력 본문을 미리 교정할 수 있습니다. `정정`을 말하면 교정안을 적용합니다.
 - 즉 `보내`, `지워`, `복사` 같은 명령은 LLM에 보내지지 않습니다.
 - 현재 기본 런타임 가정은 `Ollama`입니다.
 - 기본 프로필은 `균형`이고, 이때 모델은 `gemma3:4b`입니다.
@@ -224,7 +235,7 @@ codex-dictation\run_codex_terminal.bat
 1. `Ollama`를 실행합니다.
 2. 원하는 모델을 준비합니다.
   예: `gemma3:4b`, `gemma3:12b`
-3. 설정에서 `Enable local LLM correction command`를 켭니다.
+3. 설정에서 `AI 교정과 교정안 미리 받기`를 켭니다.
 4. 필요하면 `LLM Profile`을 `균형` 또는 `정확도`로 고릅니다.
 5. 평소엔 그대로 받아쓰기합니다.
 6. 결과가 이상하면 `정정`이라고 말합니다.

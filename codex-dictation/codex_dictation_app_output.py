@@ -82,7 +82,8 @@ class AppOutputMixin:
         self.last = text
         self.txt.delete("1.0", tk.END)
         self.txt.insert("1.0", text)
-        self.copy_clip(text)
+        if not self.s.review_only:
+            self.copy_clip(text)
 
     def _copy_hotkeys(self) -> tuple[str, ...]:
         return ("ctrl+c", "ctrl+insert")

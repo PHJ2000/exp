@@ -69,7 +69,8 @@ def _configure_clipboard_api():
     kernel32.GlobalFree.restype = wintypes.HGLOBAL
 
 
-_configure_clipboard_api()
+if os.name == "nt":
+    _configure_clipboard_api()
 
 
 def _open_clipboard_with_retry(user32) -> bool:
@@ -176,6 +177,8 @@ def has_codex(pid: int) -> bool:
 
 
 def fg_info() -> WinInfo | None:
+    if os.name != "nt":
+        return None
     user32 = ctypes.windll.user32
     hwnd = user32.GetForegroundWindow()
     if not hwnd:

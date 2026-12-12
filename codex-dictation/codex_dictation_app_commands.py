@@ -34,7 +34,7 @@ from codex_dictation_targeting import (
     is_terminal,
     send_media_virtual_key,
 )
-from codex_dictation_utils import command_key, normalize_text, short_log_text
+from codex_dictation_utils import command_key, normalize_text
 
 
 class AppCommandActionsMixin:
@@ -141,7 +141,7 @@ class AppCommandActionsMixin:
             self.log(f"{trace_id} | 교정 대상 없음")
             return False
         source = target.source_text
-        self.log(f"{trace_id} | 대상 확정: kind={target.kind}, text={short_log_text(source)}")
+        self.log(f"{trace_id} | 대상 확정: kind={target.kind}, chars={len(source)}")
         self.log(f"{trace_id} | LLM 요청 시작 전 원문 유지")
         corrected = ""
         prefetched_outcome = ""
@@ -175,7 +175,7 @@ class AppCommandActionsMixin:
         if not corrected:
             self.log(f"{trace_id} | LLM 결과 비어 있음 -> 원문 유지")
             return False
-        self.log(f"{trace_id} | LLM 결과 수신: {short_log_text(corrected)}")
+        self.log(f"{trace_id} | LLM 결과 수신: chars={len(corrected)}")
         if normalize_text(corrected) == normalize_text(source):
             self._update_latest_transcript(source)
             self._set_llm_status("same", "")
@@ -326,7 +326,13 @@ class AppCommandActionsMixin:
         self.root.clipboard_append(text)
         self.root.update()
 
+    def _editor_text(self):
+        if hasattr(self, "txt"):
+            return self.txt.get("1.0", "end-1c").strip()
+        return self.last
+
     def paste_last(self):
+        self.last = self._editor_text()
         if not self.last:
             self.log("No transcript to paste yet")
             return
@@ -334,6 +340,7 @@ class AppCommandActionsMixin:
         self.emit_text(self.last)
 
     def copy_last(self):
+        self.last = self._editor_text()
         if not self.last:
             self.log("No transcript to copy yet")
             return

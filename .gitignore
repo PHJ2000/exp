@@ -15,3 +15,4 @@ meeting-summary-tool/outputs/
 *.sqlite3*
 .venv-*/
 node_modules/
+codex-dictation/codex_dictation.settings.json

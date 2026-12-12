@@ -3,6 +3,7 @@ from __future__ import annotations
 import difflib
 import json
 import time
+import urllib.parse
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -152,6 +153,25 @@ def postedit_similarity_metrics(original: str, corrected: str) -> tuple[float, f
     return ratio, key_ratio
 
 
+def llm_endpoint_allowed(url: str, remote: bool) -> bool:
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        if not parsed.hostname or parsed.username is not None or parsed.query or parsed.fragment:
+            return False
+        if any(c in url for c in ("\\", "\n", "\r", " ")) or parsed.port == 0:
+            return False
+        if parsed.hostname in {"127.0.0.1", "localhost", "::1"}:
+            return parsed.scheme in ("http", "https")
+        return remote and parsed.scheme == "https"
+    except ValueError:
+        return False
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class OllamaPostEditor:
     def __init__(self, logger, status_reporter=None):
         self.log = logger
@@ -160,9 +180,9 @@ class OllamaPostEditor:
     def _request(self, prompt: str, settings: Settings, trace_id: str | None = None) -> str:
         trace_prefix = f"{trace_id} | " if trace_id else ""
         base_url = (settings.llm_base_url or "").strip().rstrip("/")
-        if not base_url:
-            self.report_status("skipped", "base URL 비어 있음")
-            self.log(f"{trace_prefix}LLM 교정 건너뜀: base URL 비어 있음")
+        if not llm_endpoint_allowed(base_url, settings.allow_remote_llm):
+            self.report_status("skipped", "서버 URL과 원격 전송 동의 확인")
+            self.log(f"{trace_prefix}LLM 교정 건너뜀: 허용되지 않은 주소")
             return ""
         payload = {
             "model": resolve_llm_model(settings),
@@ -179,8 +199,11 @@ class OllamaPostEditor:
         )
         timeout = max(float(settings.llm_timeout_seconds or 0), 0.5)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+            with opener.open(req, timeout=timeout) as resp:
+                data = json.loads(resp.read(1_048_576).decode("utf-8"))
+                if not isinstance(data, dict) or not isinstance(data.get("response"), str):
+                    raise ValueError("잘못된 교정 응답")
         except urllib.error.URLError as e:
             self.report_status("connection_error", str(e))
             self.log(f"{trace_prefix}LLM 교정 건너뜀: {e}")

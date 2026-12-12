@@ -4,11 +4,10 @@ import argparse
 import json
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
-
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parent
 TEXT_KEYS_TO_MASK = {
     "text",
     "input_text",
@@ -18,11 +17,44 @@ TEXT_KEYS_TO_MASK = {
     "prompt",
     "raw_text",
     "transcript",
+    "initial_prompt",
+    "corrected_text",
+    "window_title",
+    "title",
+    "subtitle",
+    "content",
+    "input_device",
+    "selected_audio_profile",
+    "llm_model",
 }
-WINDOWS_PATH_PATTERN = re.compile(r"(?P<path>(?<![A-Za-z])(?:[A-Za-z]:[\\/]|\\\\)[^\s\"'<>|]+)")
-LOCAL_HOST_URL_PATTERN = re.compile(r"(?P<scheme>https?://)(?P<host>localhost|127\.0\.0\.1)(?P<port>:\d+)?", re.IGNORECASE)
-LOCAL_HOST_PATTERN = re.compile(r"(?<![\w.-])(?P<host>localhost|127\.0\.0\.1)(?P<port>:\d+)?(?![\w.-])", re.IGNORECASE)
-GENERIC_USER_HOME_PATTERN = re.compile(r"(?i)^(?P<drive>[A-Z]:)[/\\]Users[/\\](?P<username>[^/\\]+)(?P<rest>(?:[/\\].*)?)$")
+WINDOWS_PATH_PATTERN = re.compile(
+    r"(?P<path>(?<![A-Za-z])(?:[A-Za-z]:[\\/]|\\\\)[^\s\"'<>|]+)"
+)
+POSIX_PATH_PATTERN = re.compile(
+    r"(?<![\w:<>/.-])(?P<path>/(?:home|Users|opt|var|tmp|srv)/[^\s\"'<>|]+)"
+)
+QUOTED_PATH = re.compile(
+    r"""(?P<quote>["'])(?P<path>(?:[A-Za-z]:[\\/]|\\\\|/(?:home|Users|var|tmp)/)[^"'\r\n]+)(?P=quote)"""
+)
+PRIVATE_FIELD = re.compile(
+    r"(?:^|[_-])(?:secret|password|passwd|authorization|cookie|key|token|webhook|credential)(?:$|[_-])",
+    re.IGNORECASE,
+)
+SECRET_IN_TEXT = re.compile(
+    r"(?i)(\b(?:api[_-]?key|password|token|secret|authorization)\s*[:=]\s*)(?:bearer\s+)?(?:\S+)"
+)
+REMOTE_URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+LOCAL_HOST_URL_PATTERN = re.compile(
+    r"(?P<scheme>https?://)(?P<host>localhost|127\.0\.0\.1)(?P<port>:\d+)?",
+    re.IGNORECASE,
+)
+LOCAL_HOST_PATTERN = re.compile(
+    r"(?<![\w.-])(?P<host>localhost|127\.0\.0\.1)(?P<port>:\d+)?(?![\w.-])",
+    re.IGNORECASE,
+)
+GENERIC_USER_HOME_PATTERN = re.compile(
+    r"(?i)^(?P<drive>[A-Z]:)[/\\]Users[/\\](?P<username>[^/\\]+)(?P<rest>(?:[/\\].*)?)$"
+)
 USER_ASSIGNMENT_PATTERN = re.compile(
     r"(?P<prefix>\b(?:user(?:name)?|owner|account)\b\s*[:=]\s*[\"']?)(?P<value>[A-Za-z0-9._-]+)(?P<suffix>[\"']?)",
     re.IGNORECASE,
@@ -41,7 +73,8 @@ def _known_usernames(home: Path | None = None) -> set[str]:
     candidates = {
         (home or Path.home()).name,
         os.environ.get("USERNAME", ""),
-        Path(os.environ.get("USERPROFILE", "")).name if os.environ.get("USERPROFILE") else "",
+        PureWindowsPath(os.environ.get("USERPROFILE", "")).name,
+        os.environ.get("USER", ""),
     }
     return {value.casefold() for value in candidates if value}
 
@@ -49,30 +82,42 @@ def _known_usernames(home: Path | None = None) -> set[str]:
 def _mask_known_usernames(text: str, *, home: Path | None = None) -> str:
     masked = text
     for username in sorted(_known_usernames(home), key=len, reverse=True):
-        pattern = re.compile(rf"(?<![\w.-]){re.escape(username)}(?![\w.-])", re.IGNORECASE)
+        pattern = re.compile(
+            rf"(?<![\w.-]){re.escape(username)}(?![\w.-])", re.IGNORECASE
+        )
         masked = pattern.sub("<user-name>", masked)
     return masked
 
 
-def _sanitize_path(path_text: str, *, project_root: Path | None = None, home: Path | None = None) -> str:
-    candidate = Path(path_text)
-    root = (project_root or PROJECT_ROOT).resolve()
-    resolved_home = (home or Path.home()).resolve()
-    try:
-        relative = candidate.resolve(strict=False).relative_to(root)
-        return relative.as_posix()
-    except ValueError:
-        pass
-    try:
-        relative = candidate.resolve(strict=False).relative_to(resolved_home)
-        return f"<user-home>/{relative.as_posix()}" if relative.parts else "<user-home>"
-    except ValueError:
-        pass
+def _sanitize_path(
+    path_text: str, *, project_root: Path | None = None, home: Path | None = None
+) -> str:
+    # Lexical operations only. A log may contain paths from another OS.
+    parser = PureWindowsPath if PureWindowsPath(path_text).drive else PurePosixPath
+    candidate = parser(path_text)
+    for path, marker in [
+        (project_root or PROJECT_ROOT, ""),
+        (home or Path.home(), "<user-home>"),
+    ]:
+        base = parser(str(path))
+        if not base.is_absolute() or not candidate.is_relative_to(base):
+            continue
+        relative = candidate.relative_to(base)
+        if ".." in relative.parts:
+            return "<abs-path>"
+        return (
+            (marker + "/" if marker else "") + relative.as_posix()
+            if relative.parts
+            else marker or "."
+        )
     normalized = _normalize_slashes(path_text)
-    generic_match = GENERIC_USER_HOME_PATTERN.match(normalized)
-    if generic_match:
-        rest = generic_match.group("rest").lstrip("/\\")
-        return f"<user-home>/{rest.replace('\\', '/')}" if rest else "<user-home>"
+    match = GENERIC_USER_HOME_PATTERN.match(normalized)
+    if match:
+        rest = match.group("rest").lstrip("/")
+        return f"<user-home>/{rest}" if rest else "<user-home>"
+    if normalized.startswith(("/home/", "/Users/")):
+        parts = normalized.split("/", 3)
+        return "<user-home>" + ("/" + parts[3] if len(parts) > 3 else "")
     return candidate.name or "<abs-path>"
 
 
@@ -98,9 +143,16 @@ def mask_share_safe_text(text: str, *, project_root: Path | None = None) -> str:
             return match.group(0)
         return f"{match.group('prefix')}<user-name>{match.group('suffix')}"
 
-    masked = LOCAL_HOST_URL_PATTERN.sub(replace_url, text)
+    masked = SECRET_IN_TEXT.sub(lambda m: m[1] + "<redacted>", text)
+    masked = LOCAL_HOST_URL_PATTERN.sub(replace_url, masked)
+    masked = REMOTE_URL.sub("<remote-url>", masked)
+    masked = re.sub(r"(<local-host>(?::[0-9]+)?)(?:[/?#][^\s<>]*)", r"\1", masked)
+    masked = QUOTED_PATH.sub(
+        lambda m: m["quote"] + replace_path(m) + m["quote"], masked
+    )
     masked = LOCAL_HOST_PATTERN.sub(replace_host, masked)
     masked = WINDOWS_PATH_PATTERN.sub(replace_path, masked)
+    masked = POSIX_PATH_PATTERN.sub(replace_path, masked)
     masked = USER_ASSIGNMENT_PATTERN.sub(replace_user_assignment, masked)
     return _mask_known_usernames(masked)
 
@@ -109,9 +161,13 @@ def sanitize_for_sharing(
     value: Any,
     *,
     project_root: Path | None = None,
-    mask_text_fields: bool = False,
+    mask_text_fields: bool = True,
     current_key: str = "",
 ) -> Any:
+    if mask_text_fields and current_key == "audio_profiles":
+        return "<redacted>"
+    if PRIVATE_FIELD.search(current_key):
+        return "<redacted>"
     if isinstance(value, dict):
         return {
             key: sanitize_for_sharing(
@@ -141,7 +197,7 @@ def sanitize_for_sharing(
 
 def render_share_safe_text(text: str, *, project_root: Path | None = None) -> str:
     stripped = text.lstrip()
-    if stripped.startswith("{") or stripped.startswith("["):
+    if stripped.startswith(("{", "[")):
         try:
             payload = json.loads(text)
         except json.JSONDecodeError:
@@ -159,7 +215,7 @@ def write_share_safe_json(
     output_path: Path,
     *,
     project_root: Path | None = None,
-    mask_text_fields: bool = False,
+    mask_text_fields: bool = True,
 ) -> Path:
     sanitized = sanitize_for_sharing(
         payload,
@@ -167,7 +223,9 @@ def write_share_safe_json(
         mask_text_fields=mask_text_fields,
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(sanitized, ensure_ascii=False, indent=2), encoding="utf-8")
+    output_path.write_text(
+        json.dumps(sanitized, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     return output_path
 
 
@@ -176,33 +234,80 @@ def export_share_safe_file(
     output_path: Path | None = None,
     *,
     project_root: Path | None = None,
-    mask_text_fields: bool = False,
+    mask_text_fields: bool = True,
 ) -> Path:
-    destination = output_path or input_path.with_name(f"{input_path.stem}.share-safe{input_path.suffix}")
-    original = input_path.read_text(encoding="utf-8")
+    destination = output_path or input_path.with_name(
+        f"{input_path.stem}.share-safe{input_path.suffix}"
+    )
+    if input_path.resolve() == destination.resolve():
+        raise ValueError("원본과 다른 출력 파일을 선택하세요.")
+    original = input_path.read_text(encoding="utf-8-sig")
     stripped = original.lstrip()
-    if stripped.startswith("{") or stripped.startswith("["):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if (
+        input_path.suffix.lower() == ".log"
+        and input_path.name == "codex_dictation.log"
+        and mask_text_fields
+    ):
+        # Historical app logs may include arbitrary dictation and prompt text.
+        rendered = f"로그 {len(original.splitlines())}줄 · 원문 비공개\n"
+    elif input_path.suffix.lower() == ".jsonl":
+        records = []
+        for line in original.splitlines():
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                record = None
+            # Corrupt or truncated entries must not be copied as plain text.
+            cleaned = (
+                sanitize_for_sharing(
+                    record, project_root=project_root, mask_text_fields=mask_text_fields
+                )
+                if isinstance(record, dict)
+                else {"omitted": "invalid record"}
+            )
+            records.append(json.dumps(cleaned, ensure_ascii=False))
+        rendered = "".join(line + "\n" for line in records)
+    elif input_path.suffix.lower() == ".json" or stripped.startswith(("{", "[")):
         try:
             payload = json.loads(original)
-        except json.JSONDecodeError:
-            destination.write_text(mask_share_safe_text(original, project_root=project_root), encoding="utf-8")
-            return destination
-        return write_share_safe_json(
-            payload,
-            destination,
-            project_root=project_root,
-            mask_text_fields=mask_text_fields,
-        )
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(mask_share_safe_text(original, project_root=project_root), encoding="utf-8")
+        except json.JSONDecodeError as exc:
+            if input_path.suffix.lower() == ".json" or mask_text_fields:
+                raise ValueError(
+                    "JSON 문서를 해석하지 못해 내보내지 않았습니다."
+                ) from exc
+            rendered = mask_share_safe_text(original, project_root=project_root)
+        else:
+            rendered = json.dumps(
+                sanitize_for_sharing(
+                    payload,
+                    project_root=project_root,
+                    mask_text_fields=mask_text_fields,
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+    else:
+        rendered = mask_share_safe_text(original, project_root=project_root)
+    with destination.open("x", encoding="utf-8") as handle:
+        handle.write(rendered)
     return destination
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="로그/결과물을 공유용으로 마스킹합니다.")
+    parser = argparse.ArgumentParser(
+        description="로그/결과물을 공유용으로 마스킹합니다."
+    )
     parser.add_argument("--input", type=Path, required=True, help="원본 파일 경로")
     parser.add_argument("--output", type=Path, help="출력 파일 경로")
-    parser.add_argument("--mask-text", action="store_true", help="text/prompt 계열 문자열 값을 추가로 마스킹")
+    parser.add_argument(
+        "--mask-text",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="본문과 프롬프트 마스킹 (기본 켜짐)",
+    )
     args = parser.parse_args()
 
     output = export_share_safe_file(

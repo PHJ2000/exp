@@ -98,6 +98,8 @@ if ($LASTEXITCODE -ne 0) {
     --workpath $workDir `
     --specpath $workDir `
     --collect-data faster_whisper `
+    --collect-binaries ctranslate2 `
+    --collect-binaries onnxruntime `
     --hidden-import sounddevice `
     --hidden-import soundfile `
     --hidden-import keyboard `

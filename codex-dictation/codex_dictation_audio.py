@@ -6,14 +6,25 @@ from collections import deque
 from dataclasses import dataclass, field
 
 import numpy as np
-import sounddevice as sd
 
 from codex_dictation_settings import Settings
 
 
+def _sounddevice():
+    try:
+        import sounddevice
+    except Exception as exc:
+        raise OSError("마이크 드라이버를 초기화하지 못했습니다. 장치와 권한을 확인하세요.") from exc
+    return sounddevice
+
+
 def get_input_devices():
     out = []
-    for index, device in enumerate(sd.query_devices()):
+    try:
+        devices = _sounddevice().query_devices()
+    except Exception:
+        return []
+    for index, device in enumerate(devices):
         if int(device["max_input_channels"]) > 0:
             out.append({"index": index, "name": str(device["name"]), "sample_rate": int(device["default_samplerate"])})
     return out
@@ -21,7 +32,7 @@ def get_input_devices():
 
 def default_input_device_name():
     try:
-        default_in = sd.default.device[0]
+        default_in = _sounddevice().default.device[0]
         for device in get_input_devices():
             if int(device["index"]) == int(default_in):
                 return device["name"]
@@ -166,7 +177,7 @@ class Recorder:
         self.t0 = time.monotonic()
         self.last_voice = self.t0
         self.noise_floor = max(self.s.trim_threshold * 0.8, 0.003)
-        self.stream = sd.InputStream(
+        self.stream = _sounddevice().InputStream(
             samplerate=self.s.sample_rate,
             channels=self.s.channels,
             dtype="float32",
@@ -255,7 +266,7 @@ class AlwaysListen:
         if self.on:
             return
         self.reset()
-        self.stream = sd.InputStream(
+        self.stream = _sounddevice().InputStream(
             samplerate=self.s.sample_rate,
             channels=self.s.channels,
             dtype="float32",

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import sys
 from pathlib import Path
 
 import tkinter as tk
@@ -23,6 +25,10 @@ def main():
     parser.add_argument("--language", type=str)
     parser.add_argument("--show-window", action="store_true")
     args = parser.parse_args()
+    os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream,"reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     settings = load_settings()
     if args.model:
         settings.whisper_model = args.model
@@ -34,6 +40,8 @@ def main():
     if args.transcribe_file:
         print(transcribe_file(args.transcribe_file, settings))
         return
+    if os.name != "nt":
+        parser.error("실시간 받아쓰기는 Windows에서 사용하세요. 회의첩은 별도 실행 가능합니다.")
     if not acquire_single_instance():
         append_app_log("Another instance is already running; exiting duplicate launch")
         return
