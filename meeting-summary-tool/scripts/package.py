@@ -60,6 +60,15 @@ def package():
             check=True,
             cwd=ROOT,
         )
+        subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "release_notices.py"),
+                str(TARGET / "notices"),
+            ],
+            check=True,
+            cwd=ROOT,
+        )
         return
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)

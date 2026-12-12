@@ -73,3 +73,7 @@ node tests/browser.cjs
 ~~~
 
 `PYTHON` 환경 변수로 테스트용 Python 경로를, `CHROME_CHANNEL=chrome`으로 이미 설치된 Chrome을 선택할 수 있습니다. Windows 빌드는 서명하지 않은 시험판입니다. Wine에서 Windows용 Python, 패키징된 실행 파일, 브라우저, 합성 음성으로 검증했습니다. 실제 Windows 설치와 새 모델 다운로드, 실제 Ollama 응답 품질은 별도 확인이 필요합니다. [초기 기획](./docs/initial-plan.md)과 기존 설계 문서는 이전 단계의 기록입니다.
+
+### Windows 실행본과 함께 보관할 고지문
+
+음성 기능을 포함한 빌드에서는 `dist/notices` 폴더와 `build-environment.json`에 빌드 환경의 고지문과 패키지 목록을 모읍니다. 실행 파일과 함께 배포하세요. 원문이 없는 Windows 패키지 두 개는 [CTranslate2 4.9.2](https://github.com/OpenNMT/CTranslate2/blob/v4.9.2/LICENSE)와 [tokenizers 0.23.3](https://github.com/huggingface/tokenizers/blob/v0.23.3/LICENSE)의 배포 태그를 사용했습니다. 다른 버전으로 빌드할 때는 출력 목록과 해당 버전의 고지문을 다시 확인하세요. 전용 가상환경을 사용하고 기존 목록이 달라졌다면 이전 폴더를 보관한 뒤 새 경로에 `python scripts/release_notices.py dist/notices`로 수집합니다. 음성 모델, 네이티브 라이브러리와 외부 배포 권한은 별도 확인이 필요합니다.
