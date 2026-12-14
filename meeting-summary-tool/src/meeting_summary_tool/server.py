@@ -19,7 +19,7 @@ from urllib.parse import unquote
 from .io.imports import AUDIO_TYPES, import_text
 from .io.output_writer import markdown
 from .models import AudioInput
-from .evidence import inspect_record
+from .evidence import find_missing, inspect_record
 from .records import clean_record, date_value, extract, regenerate, text
 from .store import Conflict, Library, Missing
 from .stt.transcribe import TranscriptionError, transcribe_audio
@@ -85,7 +85,8 @@ class Book(ThreadingHTTPServer):
         if task == "regenerate":
             return {"doc": regenerate(params.get("doc"), ollama=self.ollama)}
         if task == "evidence":
-            return inspect_record(clean_record(params.get("doc")))
+            record = clean_record(params.get("doc"))
+            return {**inspect_record(record), "missing": find_missing(record)}
         if task == "markdown":
             return {
                 "file": markdown(
@@ -121,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'",
+            "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'",
         )
         self.end_headers()
         self.wfile.write(data)

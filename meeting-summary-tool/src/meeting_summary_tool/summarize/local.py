@@ -9,15 +9,15 @@ from datetime import date, timedelta
 from ..models import ActionItem, DecisionItem, TranscriptDocument, TranscriptSegment
 
 DECISION = re.compile(
-    r"^(?:결정(?:사항)?|확정|합의|decision|agreed)\s*[:：]|[가-힣]기로\s*(?:했|합|하였|결정|확정|합의)|"
+    r"^(?:결정(?:\s*사항)?|확정|합의|decision|agreed)\s*[:：]|[가-힣]기로\s*(?:했|합|하였|결정|확정|합의)|"
     r"(?:로|을|를|에|서|으로)\s*(?:결정|확정|합의)(?:했|합|되었|됐|하겠)|"
     r"\b(?:we (?:have )?(?:agreed|decided)|was approved|is confirmed)\b",
     re.IGNORECASE,
 )
 ACTION = re.compile(
     r"^(?:할\s*일|조치|액션(?:\s*아이템)?|task|action(?: item)?|to-?do)\s*[:：]|"
-    r"(?:하|드리|보내|올리|맡|쓰|줄이|고치)(?:겠습니다|겠다)|"
-    r"(?:할|릴|낼|울|쓸|줄|볼|맡을|칠)게요|부탁드립니다|부탁해요|해\s*주세요|"
+    r"(?:하|드리|보내|올리|맡|쓰|줄이|고치|전달해\s*두|해\s*두|잡|받|확인해\s*보)(?:겠습니다|겠다)(?![가-힣])|"
+    r"(?:할|릴|낼|울|쓸|줄|볼|맡을|칠|둘|잡을)게요(?![가-힣])|부탁드립니다|부탁해요|(?:해|올려|보내|잡아|전해|공유해|작성해|정리해|알려|남겨)\s*주세요(?![가-힣])|"
     r"\b(?:I(?:'ll| will)|[a-z][a-z0-9_-]+ will (?:send|draft|update|write|prepare|check|review|share|follow up))\b",
     re.IGNORECASE,
 )
@@ -30,7 +30,7 @@ FILLER = re.compile(
     re.IGNORECASE,
 )
 FIRST_PERSON = re.compile(
-    r"제가|저는|(?:할|릴|낼|울|쓸|줄|볼|맡을|칠)게요|하겠습니다|드리겠습니다|보내겠습니다|맡겠습니다|^I(?:'ll| will)\b",
+    r"제가|저는|(?:할|릴|낼|울|쓸|줄|볼|맡을|칠|둘|잡을)게요|(?:하|드리|보내|맡|두|잡|올리|확인해\s*보)겠습니다|^I(?:'ll| will)\b",
     re.IGNORECASE,
 )
 EXPLICIT_OWNER = re.compile(
@@ -44,13 +44,14 @@ WEEKDAYS = "월화수목금토일"
 DATE_MENTION = re.compile(
     r"(?<!\d)(?:\d{4}[-./년]\s*\d{1,2}[-./월]\s*\d{1,2}(?!\d)|\d{1,2}월\s*\d{1,2}일)"
     r"|(?:다음\s*주|이번\s*주)?[ \t]{0,3}[월화수목금토일]요일"
-    r"|(?<!\w)(?:모레|내일|오늘|tomorrow|today)(?=까지|[ ,).]|$)",
+    r"|(?<!\w)(?:모레|내일|오늘|tomorrow|today)(?=까지|이나|나|은|는|[ ,).]|$)",
     re.IGNORECASE,
 )
 UNCERTAIN = re.compile(
     r"아직\s*(?:검토|논의)|(?:할|될|일|해\s*볼)\s*(?:수도|예정일|것\s*같)"
     r"|(?:하지|하기로|하기는|할\s*수)\s*(?:않|못|없)|하지는\s*않|지\s*못하"
     r"|(?:다|야|냐|까|나요|까요)\s*[?？]|(?:^|\s)만약|(?:되면|하면|다면|다면야|있으면|없으면|라면)\s+"
+    r"|(?:될|할|인|된|있을|없는|나올)\s*경우(?:에|라면|에는)?(?:\s|[,，])|(?:대신|라고)\s*가정"
     r"|\b(?:if|unless|might|maybe|tentative|proposed|declined|no longer|not approved)\b",
     re.IGNORECASE,
 )
@@ -115,11 +116,19 @@ def due_date(text: str, meeting_date: str | None) -> str | None:
 
 
 def owner(text, speaker):
-    explicit = list(EXPLICIT_OWNER.finditer(text))
+    # Mentions with a recipient particle name the addressee, not the assignee.
+    explicit = [
+        match for match in EXPLICIT_OWNER.finditer(text)
+        if not (match[2] and match[2].rstrip(".").endswith(("에게", "께", "한테", "에게는", "한테는")))
+    ]
     if len(explicit) > 1 or re.search(r"\b(?:저희|우리|다들|각자|함께)\b|님(?:과|하고|이랑|,\s*[\w가-힣]+님)\s*", text):
         return None
-    if explicit and re.match(r"\s*(?:[,、/&+]\s*@?[\w가-힣]|및\s+)", text[explicit[0].end():]):
-        return None
+    if explicit:
+        tail = text[explicit[0].end():]
+        # A new labelled field after a separator does not name a second owner.
+        if (re.match(r"\s*(?:[,、/&+]\s*@?[\w가-힣]|및\s+)", tail)
+                and not re.match(r"\s*[,、/]\s*(?:기한|마감(?:일)?|날짜|업무|due)\s*[:=：]", tail, re.I)):
+            return None
     explicit = explicit[0] if explicit else SUBJECT.match(text)
     if explicit:
         name = explicit[1] or explicit[2]

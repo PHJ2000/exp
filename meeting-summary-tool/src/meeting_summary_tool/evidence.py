@@ -66,3 +66,48 @@ def inspect_record(record):
                 "issues": issues, "changes": changes,
             })
     return {"groups": result, "checked": checked, "flagged": flagged}
+
+
+def find_missing(record, limit=80):
+    """기존 목록을 그대로 둔 채 원문에서 검토할 문장을 찾는다.
+
+    이름이 같은 화자에게서 완전히 같은 문장이 반복되면 하나만 제안한다.
+    직접 고쳐 쓴 항목이 이미 발언에 연결돼 있으면 재등록을 주의시킨다.
+    """
+    seen = set()
+    unattached = set()
+    linked = set()
+    segments = record["segments"]
+    for group in ("decisions", "tasks"):
+        for entry in record[group]:
+            source = entry.get("source")
+            phrase = " ".join(entry["text"].split()).casefold()
+            if source:
+                linked.add((group, source))
+                seen.add((group, segments[source - 1]["speaker"], phrase))
+            else:
+                unattached.add((group, phrase))
+    choices = []
+    for number, segment in enumerate(segments, 1):
+        speaker = segment["speaker"]
+        for text in sentences(segment["text"]):
+            folded = text.casefold()
+            for group in ("decisions", "tasks"):
+                key = (group, speaker, folded)
+                if key in seen or (group, folded) in unattached or not supported(text, group):
+                    continue
+                if len(choices) == limit:
+                    return {"items": choices, "more": True}
+                seen.add(key)
+                entry = {"text": text, "source": number}
+                if group == "tasks":
+                    entry.update(
+                        owner=owner(text, speaker) or "",
+                        due=due_date(text, record["date"]) or "",
+                        done=False,
+                    )
+                choices.append({
+                    "group": group, "entry": entry,
+                    "alreadyLinked": (group, number) in linked,
+                })
+    return {"items": choices, "more": False}

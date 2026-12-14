@@ -259,18 +259,7 @@ function resetFile() {
 async function choose(file) {
   if (!file) return;
   const ext = file.name.split(".").pop().toLowerCase();
-  const audio = [
-    "wav",
-    "mp3",
-    "m4a",
-    "flac",
-    "aac",
-    "ogg",
-    "opus",
-    "mp4",
-    "webm",
-    "mov",
-  ].includes(ext);
+  const audio = recordingTypes.includes(ext);
   if (!audio && !["txt", "md", "json", "srt", "vtt"].includes(ext))
     throw Error("지원하는 녹음, 자막 또는 텍스트 파일을 선택하세요.");
   if (!file.size || file.size > (audio ? 128 : 2) * 1024 ** 2)
@@ -321,8 +310,9 @@ async function make() {
   try {
     const saved = await api("create", fields, audio ? sourceFile.file : null);
     dirty = false;
+    const recordingFile = audio ? sourceFile.file : null;
     sourceFile = null;
-    openRecord(saved);
+    openRecord(saved, recordingFile);
     await refresh();
   } catch (e) {
     p.textContent = "입력을 그대로 두었습니다. 확인 후 다시 시도하세요.";
@@ -431,8 +421,9 @@ async function changeTask(input) {
     input.disabled = false;
   }
 }
-function openRecord(record) {
+function openRecord(record, recordingFile = null) {
   clearTimeout(editorTimer);
+  setRecording(recordingFile);
   current = record;
   page = "editor";
   dirty = false;
@@ -531,6 +522,7 @@ async function leave() {
   return true;
 }
 async function go(where, id) {
+  if (page === "new" && where === "new" && !dirty) return;
   if (!(await leave())) return;
   busySet(true);
   try {
@@ -541,6 +533,7 @@ async function go(where, id) {
     await refresh();
     dirty = false;
     sourceFile = null;
+    setRecording(null);
     current = null;
     page = where;
     sidebar();
@@ -615,7 +608,9 @@ async function inspectEvidence() {
       offset: 0,
       flaggedOnly: result.flagged > 0,
     };
-    label.textContent = `전체 ${result.checked}건 · 확인 필요 ${result.flagged}건`;
+    const count = result.missing.items.length;
+    label.textContent = `전체 ${result.checked}건 · 확인 필요 ${result.flagged}건` +
+      (count ? ` · 누락 후보 ${count}건${result.missing.more ? " 이상" : ""}` : "");
     check.setAttribute("aria-expanded", "true");
     renderInspection();
   } catch (e) {
@@ -626,6 +621,32 @@ async function inspectEvidence() {
   } finally {
     if (id === requestNumber) check.disabled = false;
   }
+}
+
+function missingSuggestions(result) {
+  const { items, more } = result.missing;
+  if (!items.length) return "";
+  const visible = inspection.showMissing || 5;
+  const rows = items.slice(0, visible).map(({ group, entry, alreadyLinked }, i) => {
+    const segment = doc().segments[entry.source - 1];
+    const label = groupNames[group];
+    const meta = group === "tasks"
+      ? `<p class="sub">담당자 ${esc(entry.owner || "미정")} · 기한 ${esc(entry.due || "미정")}</p>`
+      : "";
+    return `<div class="evidence-row">
+       <strong>${label} 후보</strong>${marker(entry.source)} ${esc(segment.speaker || "화자 미지정")} ${stamp(segment.start)}
+       <p>${esc(entry.text)}</p>${meta}
+       ${alreadyLinked ? '<p class="late">이 발언에 연결된 항목이 있습니다. 중복인지 확인하세요.</p>' : ""}
+       ${current.archived ? "" : button("addMissing", label + " 추가", "plus", "small", `data-i="${i}" aria-label="발언 ${entry.source}의 ${label} 추가"`)}
+    </div>`;
+  }).join("");
+  return `<details id="suggestions"${inspection.expanded ? " open" : ""}>
+    <summary>누락 후보 ${items.length}건${more ? " 이상" : ""} 확인</summary>
+    <p class="sub">원문에 있는 결정·약속 표현입니다. 문장을 고쳐 썼거나 일부러 뺀 항목도 포함될 수 있습니다. 선택한 항목만 추가합니다.</p>
+    ${rows}
+    ${items.length > visible ? button("moreMissing", "후보 더 보기", "", "small") : ""}
+    ${more ? '<p class="sub">앞 80건까지 표시합니다. 필요한 항목을 반영한 뒤 다시 대조하세요.</p>' : ""}
+  </details>`;
 }
 
 function renderInspection() {
@@ -672,6 +693,7 @@ function renderInspection() {
     ${result.flagged ? button("filterEvidence", flaggedOnly ? "전체 보기" : "확인 필요만 보기", "", "small") : ""}
     ${button("closeEvidence", "대조 접기", "", "small")}
    </div><p class="sub">공백을 정리한 뒤 문장 전체를 비교합니다. 직접 요약한 표현도 차이로 표시됩니다. 담당자와 날짜 제안은 반영하기 전에 원문을 확인하세요.</p>
+   ${missingSuggestions(result)}
    ${rows || "<p>비교할 요약이나 항목이 없습니다.</p>"}
    <div class="tools">${offset ? button("earlierEvidence", "이전 20건", "", "small") : ""}
     ${offset + limit < subset.length ? button("laterEvidence", "다음 20건", "", "small") : ""}</div>`;
@@ -687,6 +709,35 @@ async function evidenceAction(action, el, i) {
     $("#evidenceBox").hidden = true;
     $("#inspect").setAttribute("aria-expanded", "false");
     $("#inspect").focus();
+    return;
+  }
+  if (action === "moreMissing") {
+    inspection.expanded = true;
+    inspection.showMissing = (inspection.showMissing || 5) + 5;
+    renderInspection();
+    $("#suggestions summary")?.focus({ preventScroll: true });
+    return;
+  }
+  if (action === "addMissing") {
+    if (current.archived || blocked || !el.isConnected) return;
+    const proposal = inspection.result.missing.items[i];
+    if (!proposal) return;
+    const { entry, group } = proposal;
+    if (doc()[group].length >= 500) throw Error("각 목록은 최대 500개입니다.");
+    const visible = inspection.showMissing;
+    snapshot();
+    doc()[group].push(structuredClone(entry));
+    doc().reviewed = false;
+    changed();
+    editor(true);
+    const record = current;
+    await inspectEvidence();
+    if (record !== current || !inspection) return;
+    inspection.expanded = true;
+    inspection.showMissing = visible;
+    renderInspection();
+    ($("#suggestions summary") || $("#inspect")).focus({ preventScroll: true });
+    toast(`발언 ${entry.source}에서 ${groupNames[group]} 항목을 추가했습니다. 되돌리기로 복구할 수 있습니다.`);
     return;
   }
   if (action === "applyEvidence") {
@@ -777,10 +828,31 @@ function editor(preserve = false) {
  <section class="paper source" id="source">
  <div class="grouphead"><h2>발언 원문 <span class="n">${r.segments.length}</span></h2>
  ${read ? "" : button("rename", "화자 이름 변경", "pen", "text small")}</div>
+ <div id="listening" hidden>
+   <div class="tools">
+     <input type="file" id="recordingFile" accept="${recordingTypes.map((v) => "." + v).join(",")}" hidden>
+     ${button("connectFile", "녹음 연결", "file", "small")}
+     ${button("detachFile", "연결 해제", "", "text small")}
+   </div>
+   <p class="sub" id="recordingState" role="status"></p>
+ </div>
  <input id="find" type="search" aria-label="발언 검색" placeholder="화자, 발언 내용 검색" value="${esc(query)}">
  <div id="segments" class="segment-list"></div><div id="pager" class="pager"></div>
  ${read ? "" : `<div class="tools">${button("regenerate", "원문으로 다시 정리", "replay", "small")}<span class="sub">발언을 눌러 수정</span></div>`}
  </section></div></article>`;
+  updateRecording();
+  $("#recordingFile").onchange = (e) => {
+    const input = e.target, file = input.files[0];
+    input.value = "";
+    if (!file) return;
+    if (!file.size || file.size > 128 * 1024 ** 2 ||
+        !recordingTypes.includes(file.name.split(".").pop().toLowerCase())) {
+      error("재생할 음성 또는 영상 파일을 확인하세요. 최대 128 MiB입니다.");
+      return;
+    }
+    setRecording(file);
+    updateRecording();
+  };
   $("#find").oninput = (e) => {
     query = e.target.value;
     slice = 0;
@@ -838,6 +910,91 @@ function focusSource(i) {
 }
 function snapshot() {
   undo = structuredClone(doc());
+}
+// Only the current tab may refer to the local recording. No blob URL or
+// file handle belongs in a saved document or its backup.
+const recordingTypes = [
+  "wav", "mp3", "m4a", "flac", "aac", "ogg", "opus", "mp4", "webm", "mov",
+];
+let recording = null;
+function stopPlayback() {
+  const player = $("#listenPlayer");
+  if (!player) return;
+  player.pause();
+  player.onloadedmetadata = player.onerror = player.ontimeupdate = null;
+  player.removeAttribute("src");
+  player.load();
+  player.remove();
+}
+modal.addEventListener("close", () => {
+  if (!modal.open) stopPlayback();
+});
+function setRecording(file) {
+  stopPlayback();
+  if (recording) URL.revokeObjectURL(recording.url);
+  recording = file ? { url: URL.createObjectURL(file), name: file.name } : null;
+}
+function updateRecording() {
+  const panel = $("#listening");
+  if (!panel) return;
+  panel.hidden = !doc().segments.some((row) => row.start != null);
+  $('[data-do="detachFile"]').hidden = !recording;
+  $("#recordingState").textContent = recording
+    ? recording.name + " · 이 탭에서만 연결됨. 발언을 눌러 해당 구간을 들을 수 있습니다."
+    : "원본을 선택하면 발언 시각부터 들을 수 있습니다. 녹음은 회의록에 저장되지 않습니다.";
+}
+window.addEventListener("pagehide", () => {
+  setRecording(null);
+  if (current) updateRecording();
+});
+
+function attachPlayer(index) {
+  const segment = doc().segments[index];
+  if (!recording || segment.start == null) return;
+  const start = segment.start;
+  const next = doc().segments.slice(index + 1).find((s) => s.start > start);
+  const end = segment.end > start ? segment.end : next?.start;
+  const section = document.createElement("div");
+  section.className = "listen";
+  section.innerHTML = `<div class="tools"><button type="button" class="small" id="listenClip" disabled>이 구간 듣기</button>
+    <span class="sub" id="clipInfo" role="status">녹음을 확인하는 중…</span></div>
+    <audio id="listenPlayer" controls preload="metadata" aria-label="원본 녹음"></audio>`;
+  $("#modalTitle").after(section);
+  const player = $("#listenPlayer"), clip = $("#listenClip"), info = $("#clipInfo");
+  let stop = null;
+  function unavailable(message) {
+    info.textContent = message;
+    clip.disabled = true;
+    player.hidden = true;
+  }
+  player.onerror = () => unavailable("브라우저에서 이 형식을 재생할 수 없습니다. 다른 파일을 연결하세요.");
+  player.onloadedmetadata = () => {
+    if (start >= player.duration) {
+      unavailable("발언 시각이 녹음보다 깁니다. 연결한 파일을 확인하세요.");
+      return;
+    }
+    const finish = Math.min(end ?? player.duration, player.duration);
+    info.textContent = `${stamp(start)} – ${stamp(finish)} · 원본 파일을 확인하세요.`;
+    player.currentTime = start;
+    clip.disabled = false;
+    clip.onclick = async () => {
+      stop = finish;
+      player.currentTime = start;
+      try {
+        await player.play();
+      } catch {
+        if (player.isConnected && modal.open)
+          info.textContent = "아래 재생 버튼을 누르거나 파일을 다시 연결하세요.";
+      }
+    };
+  };
+  player.ontimeupdate = () => {
+    if (stop !== null && player.currentTime >= stop) {
+      player.pause();
+      stop = null;
+    }
+  };
+  player.src = recording.url;
 }
 function editSegment(i) {
   const s = doc().segments[i];
@@ -1093,6 +1250,8 @@ async function click(el) {
       "closeEvidence",
       "filterEvidence",
       "applyEvidence",
+      "addMissing",
+      "moreMissing",
       "earlierEvidence",
       "laterEvidence",
     ].includes(action)
@@ -1104,8 +1263,19 @@ async function click(el) {
     focusSource(i);
     return;
   }
+  if (action === "connectFile") {
+    $("#recordingFile").click();
+    return;
+  }
+  if (action === "detachFile") {
+    setRecording(null);
+    updateRecording();
+    $('[data-do="connectFile"]').focus();
+    return;
+  }
   if (action === "segment") {
     editSegment(i);
+    attachPlayer(i);
     return;
   }
   if (current.archived) return;
@@ -1261,10 +1431,13 @@ window.addEventListener("keydown", (e) => {
   }
 });
 async function init() {
+  busySet(true);
   try {
     await refresh();
+    busySet(false);
     await go(items.some((m) => !m.archived) ? "library" : "new");
   } catch (e) {
+    busySet(false);
     main.innerHTML = blank("앱 연결을 확인하세요", esc(e.message));
     $("#rail").inert = true;
   }

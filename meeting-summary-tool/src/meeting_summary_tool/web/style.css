@@ -1153,3 +1153,38 @@ dialog .fields {
   min-width: 0;
   flex: 1 1 110px;
 }
+#suggestions {
+  margin: 12px 0;
+  border: 1px solid var(--edge);
+  background: var(--light);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+#suggestions summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 700;
+}
+#suggestions .evidence-row {
+  padding: 12px 0;
+}
+#listening {
+  margin: 12px 0;
+}
+#recordingState {
+  overflow-wrap: anywhere;
+  margin: 4px 0;
+}
+.listen {
+  padding: 12px;
+  background: var(--light);
+  border-radius: 12px;
+}
+.listen audio {
+  display: block;
+  margin-top: 9px;
+  width: 100%;
+}
+.listen audio[hidden] {
+  display: none;
+}
