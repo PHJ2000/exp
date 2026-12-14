@@ -452,6 +452,7 @@ function saveLabel(message, warn = false) {
 }
 function changed() {
   if (!current || current.archived) return;
+  invalidateInspection();
   dirty = true;
   version++;
   clearTimeout(editorTimer);
@@ -549,10 +550,168 @@ async function go(where, id) {
     busySet(false);
   }
 }
+function entryMarker(entry) {
+  if (!entry.source) return "";
+  const source = doc().segments[entry.source - 1].text;
+  const clean = (text) => text.trim().replace(/\s+/g, " ");
+  const attached = source
+    .split(/(?<=[.?!。？！])\s+|\n+/)
+    .some((part) => clean(part) === clean(entry.text));
+  return attached
+    ? marker(entry.source)
+    : '<span class="late">근거 재확인</span>';
+}
 const marker = (ref) =>
   ref
     ? `<button type="button" class="ref" ${attr("source", ref - 1)}>${icon("ref")} 발언 ${ref}</button>`
     : "";
+let inspection = null;
+let requestNumber = 0;
+const groupNames = { summary: "요약", decisions: "결정", tasks: "할 일" };
+const fieldNames = { owner: "담당자", due: "기한", source: "근거 발언" };
+
+function invalidateInspection() {
+  requestNumber++;
+  inspection = null;
+  const pane = $("#evidenceBox");
+  if (!pane) return;
+  pane.hidden = true;
+  pane.replaceChildren();
+  $("#evidenceCount").textContent = "편집 후 다시 대조하세요.";
+  $("#inspect").disabled = false;
+  $("#inspect").setAttribute("aria-expanded", "false");
+}
+
+async function inspectEvidence() {
+  const at = version,
+    selected = current,
+    id = ++requestNumber;
+  const check = $("#inspect"),
+    label = $("#evidenceCount");
+  check.disabled = true;
+  label.textContent = "현재 발언과 대조하는 중…";
+  try {
+    const result = await api("evidence", { doc: doc() });
+    if (
+      at !== version ||
+      current !== selected ||
+      id !== requestNumber ||
+      !check.isConnected
+    )
+      return;
+    const summary = doc()
+      .summary.split(/\r\n|[\r\n\u2028\u2029]/)
+      .filter((t) => t.trim());
+    const entries = [];
+    for (const [key, group] of Object.entries(result.groups)) {
+      group.forEach((item, i) => {
+        const line = key === "summary" ? summary[i] : doc()[key][i].text;
+        entries.push({ ...item, key, i, line });
+      });
+    }
+    inspection = {
+      entries,
+      result,
+      offset: 0,
+      flaggedOnly: result.flagged > 0,
+    };
+    label.textContent = `전체 ${result.checked}건 · 확인 필요 ${result.flagged}건`;
+    check.setAttribute("aria-expanded", "true");
+    renderInspection();
+  } catch (e) {
+    if (id === requestNumber && check.isConnected) {
+      label.textContent = "빈 항목과 입력 내용을 확인하세요.";
+      throw e;
+    }
+  } finally {
+    if (id === requestNumber) check.disabled = false;
+  }
+}
+
+function renderInspection() {
+  const pane = $("#evidenceBox"),
+    { entries, offset, flaggedOnly, result } = inspection;
+  const subset = entries.filter((r) => !flaggedOnly || r.issues.length);
+  const limit = 20;
+  pane.hidden = false;
+  const rows = subset
+    .slice(offset, offset + limit)
+    .map((row) => {
+      const { key, i, line, ref, issues, matches, changes } = row;
+      const refs = ref ? [ref] : matches;
+      const old = key === "summary" ? null : doc()[key][i].source;
+      const detail =
+        old && !ref
+          ? `<p class="sub">기존 연결 · 발언 ${old} (문장 불일치)</p>`
+          : "";
+      const pointers = refs
+        .map((n) => {
+          const seg = doc().segments[n - 1];
+          return `<span class="evidence-ref">${marker(n)} ${esc(seg.speaker || "화자 미지정")} ${stamp(seg.start)}</span>`;
+        })
+        .join("");
+      const proposals = current.archived
+        ? ""
+        : Object.entries(changes)
+            .map(([field, value]) => {
+              const previous = doc()[key][i][field];
+              const name = fieldNames[field];
+              const attr = `data-group-key="${key}" data-i="${i}" data-field="${field}"`;
+              return `<div class="proposal"><span>${name} · ${esc(previous || "미정")} → <b>${esc(value)}</b></span>
+         ${button("applyEvidence", "반영", "check", "small", attr + ` aria-label="${groupNames[key]} ${i + 1}번 ${name} 반영"`)}</div>`;
+            })
+            .join("");
+      return `<div class="evidence-row" data-result="${key}-${i}">
+      <strong>${groupNames[key]} ${i + 1}</strong> <span class="${issues.length ? "late" : "sub"}">${esc(issues.join(" · ") || "문장 일치")}</span>
+      <p>${esc(line)}</p>${detail}${pointers}
+      ${!ref && row.count > refs.length ? `<p class="sub">같은 문장이 나온 ${row.count}개 발언 중 앞 5개입니다.</p>` : ""}
+      ${proposals}</div>`;
+    })
+    .join("");
+  pane.innerHTML = `<div class="tools">
+    ${result.flagged ? button("filterEvidence", flaggedOnly ? "전체 보기" : "확인 필요만 보기", "", "small") : ""}
+    ${button("closeEvidence", "대조 접기", "", "small")}
+   </div><p class="sub">공백을 정리한 뒤 문장 전체를 비교합니다. 직접 요약한 표현도 차이로 표시됩니다. 담당자와 날짜 제안은 반영하기 전에 원문을 확인하세요.</p>
+   ${rows || "<p>비교할 요약이나 항목이 없습니다.</p>"}
+   <div class="tools">${offset ? button("earlierEvidence", "이전 20건", "", "small") : ""}
+    ${offset + limit < subset.length ? button("laterEvidence", "다음 20건", "", "small") : ""}</div>`;
+}
+
+async function evidenceAction(action, el, i) {
+  if (action === "inspect") {
+    await inspectEvidence();
+    return;
+  }
+  if (!inspection) return;
+  if (action === "closeEvidence") {
+    $("#evidenceBox").hidden = true;
+    $("#inspect").setAttribute("aria-expanded", "false");
+    $("#inspect").focus();
+    return;
+  }
+  if (action === "applyEvidence") {
+    if (current.archived || blocked) return;
+    const { groupKey: group, field } = el.dataset;
+    const item = inspection.result.groups[group][i];
+    if (!Object.hasOwn(item.changes, field)) return;
+    snapshot();
+    doc()[group][i][field] = item.changes[field];
+    doc().reviewed = false;
+    changed();
+    editor(true);
+    await inspectEvidence();
+    $("#inspect")?.focus({ preventScroll: true });
+    toast("선택한 항목만 반영했습니다. 되돌리기로 복구할 수 있습니다.");
+    return;
+  }
+  if (action === "filterEvidence") {
+    inspection.flaggedOnly = !inspection.flaggedOnly;
+    inspection.offset = 0;
+  } else inspection.offset += action === "earlierEvidence" ? -20 : 20;
+  renderInspection();
+  $("#evidenceBox").focus();
+}
+
 function entries(key) {
   const task = key === "tasks",
     label = task ? "할 일" : "결정 사항",
@@ -569,7 +728,7 @@ function entries(key) {
  ${task ? `<input type="checkbox" data-key="done" aria-label="${i + 1}번 할 일 완료" ${entry.done ? "checked" : ""}>` : `<span class="index">${i + 1}</span>`}
  <div><textarea aria-label="${i + 1}번 ${label}" data-key="text" maxlength="12000" rows="1" placeholder="${label} 입력">${esc(entry.text)}</textarea>
  ${task ? `<div class="attrs"><label>담당자<input aria-label="${i + 1}번 담당자" maxlength="80" data-key="owner" placeholder="미정" value="${esc(entry.owner)}"></label><label>기한<input aria-label="${i + 1}번 기한" type="date" class="${isLate(entry) ? "late" : ""}" data-key="due" value="${entry.due}"></label></div>` : ""}
- ${marker(entry.source)}</div>
+ <span class="entry-source">${entryMarker(entry)}</span></div>
  ${current.archived ? "" : button("remove", "", "close", "icon", `aria-label="${i + 1}번 ${label} 삭제"`)}
  </div>`,
      )
@@ -578,6 +737,7 @@ function entries(key) {
  </section>`;
 }
 function editor(preserve = false) {
+  invalidateInspection();
   const y = scrollY,
     r = doc(),
     read = current.archived;
@@ -606,6 +766,11 @@ function editor(preserve = false) {
  <section class="summary-top paper">
  <div class="grouphead"><h2>회의 요약</h2><span class="badge neutral">${r.provider === "ollama" ? "로컬 Ollama" : "원문 발췌"}</span></div>
  <textarea id="summary" aria-label="회의 요약" maxlength="20000" rows="4">${esc(r.summary)}</textarea>
+ <div class="evidence-head">
+ ${button("inspect", "근거 대조", "ref", "small", 'id="inspect" aria-controls="evidenceBox" aria-expanded="false"')}
+ <span id="evidenceCount" class="sub" role="status">요약·결정·할 일을 현재 발언과 비교합니다.</span>
+ </div>
+ <div id="evidenceBox" aria-label="발언 대조 결과" role="region" tabindex="-1" hidden></div>
  </section>${entries("decisions")}${entries("tasks")}
  <p class="detail">표시된 결정과 기한은 검토가 필요합니다. 발언 번호를 선택하면 해당 원문으로 이동합니다.</p>
  </div>
@@ -687,7 +852,7 @@ function editSegment(i) {
     "발언 " + (i + 1) + " 수정",
     `<label for="speaker">화자</label><input id="speaker" name="speaker" value="${esc(s.speaker)}" maxlength="80">
  <label for="speech">발언 내용</label><textarea id="speech" name="speech" rows="4" maxlength="12000" required>${esc(s.text)}</textarea>
- <p class="sub">원문만 바뀝니다. 필요한 경우 원문으로 다시 정리를 선택하세요.</p>`,
+ <p class="sub">원문만 바뀝니다. 편집한 뒤 근거 대조에서 요약과 할 일에 미친 영향을 확인하세요.</p>`,
     "수정",
     (data) => {
       const value = data.get("speech").trim();
@@ -922,6 +1087,19 @@ async function click(el) {
     segments();
     return;
   }
+  if (
+    [
+      "inspect",
+      "closeEvidence",
+      "filterEvidence",
+      "applyEvidence",
+      "earlierEvidence",
+      "laterEvidence",
+    ].includes(action)
+  ) {
+    await evidenceAction(action, el, i);
+    return;
+  }
   if (action === "source") {
     focusSource(i);
     return;
@@ -1020,6 +1198,8 @@ main.addEventListener("input", (e) => {
     const item = arr[Number(entry.dataset.index)];
     item[el.dataset.key] = el.type === "checkbox" ? el.checked : el.value;
     entry.classList.toggle("done", !!item.done);
+    if (el.dataset.key === "text")
+      entry.querySelector(".entry-source").innerHTML = entryMarker(item);
     entry
       .querySelector("[data-key=due]")
       ?.classList.toggle("late", !!isLate(item));

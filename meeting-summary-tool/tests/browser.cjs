@@ -5,7 +5,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { once } = require("node:events");
 const { spawn } = require("node:child_process");
-const { chromium } = require("playwright");
+const engine = process.env.ENGINE || "chromium";
+const browserType = require("playwright")[engine];
 const root = path.resolve(__dirname, "..");
 async function run() {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "meeting-book-"));
@@ -39,11 +40,16 @@ async function run() {
         }
       });
     });
-    browser = await chromium.launch({
-      channel: process.env.CHROME_CHANNEL || undefined,
-    });
-    for (const width of [1280, 375]) {
+    browser = await browserType.launch(
+      engine === "chromium"
+        ? {
+            channel: process.env.CHROME_CHANNEL || undefined,
+          }
+        : {},
+    );
+    for (const width of [1280, 375, 820]) {
       const p = await browser.newPage({ viewport: { width, height: 850 } });
+      p.setDefaultTimeout(8000);
       const errors = [];
       p.on("pageerror", (e) => errors.push(e.message));
       const act = (name) =>
@@ -66,7 +72,65 @@ async function run() {
       );
       await act("source");
       await p.locator(".segment.focus").waitFor();
-      await p.locator("[data-key=owner]").first().fill("서연");
+      await act("inspect");
+      const summaryRef = p.locator(
+        '[data-result="summary-0"] [data-do="source"]',
+      );
+      await summaryRef.waitFor();
+      assert.match(
+        await p.locator("#evidenceCount").innerText(),
+        /확인 필요 0건/,
+      );
+      await summaryRef.click();
+      await p.locator('.segment.focus[data-i="0"]').waitFor();
+      const owner = p.locator("[data-key=owner]").first();
+      await owner.fill("서연");
+      assert.ok(await p.locator("#evidenceBox").isHidden());
+      await act("inspect");
+      const correction = p.locator(
+        '[data-result="tasks-0"] [data-field="owner"]',
+      );
+      await correction.waitFor();
+      assert.match(
+        await p.locator('[data-result="tasks-0"]').innerText(),
+        /담당자 차이/,
+      );
+      assert.ok(
+        await p.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      await correction.click();
+      await p.waitForFunction(
+        () => document.querySelector('[data-key="owner"]').value === "한결",
+      );
+      await act("undo");
+      assert.equal(await owner.inputValue(), "서연");
+      const original = await p.locator("#summary").inputValue();
+      await p.locator("#summary").fill("<img src=x> 확인할 문장");
+      await act("inspect");
+      await p.locator('[data-result="summary-0"]').waitFor();
+      assert.equal(await p.locator("#evidenceBox img").count(), 0);
+      assert.match(
+        await p.locator('[data-result="summary-0"]').innerText(),
+        /원문과 다른/,
+      );
+      await p.locator("#summary").fill(original);
+      await p.locator('.segment[data-i="3"]').click();
+      await p.locator("#speech").fill("보류하기로 했습니다.");
+      await p.locator("#dialogForm button[type=submit]").click();
+      await act("inspect");
+      await p.locator('[data-result="tasks-0"]').waitFor();
+      assert.match(
+        await p.locator('[data-result="tasks-0"]').innerText(),
+        /문장 불일치/,
+      );
+      assert.equal(
+        await p.locator('[data-result="tasks-0"] [data-do="source"]').count(),
+        0,
+      );
+      await act("undo");
+      assert.equal(await owner.inputValue(), "서연");
       await act("save");
       await p.getByText("저장됨", { exact: true }).waitFor();
       await act("tasks");
@@ -91,7 +155,7 @@ async function run() {
       await p.locator("#search").waitFor();
       assert.deepEqual(errors, []);
       await p.close();
-      console.log("브라우저 검사 통과", width);
+      console.log("근거 대조·수정·되돌리기·재열기·백업 통과", engine, width);
     }
   } finally {
     if (browser) await browser.close();

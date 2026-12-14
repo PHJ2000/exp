@@ -1100,3 +1100,56 @@ dialog .fields {
     transition: none !important;
   }
 }
+
+.evidence-head,
+.proposal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.evidence-head {
+  padding-top: 12px;
+  border-top: 1px solid var(--edge);
+}
+.evidence-head .sub {
+  flex: 1 1 165px;
+}
+#evidenceBox {
+  background: var(--white);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 14px;
+  margin-top: 14px;
+}
+.evidence-row {
+  padding: 13px 0;
+  border-top: 1px solid var(--edge);
+  font-size: 14px;
+}
+.evidence-row p {
+  margin: 5px 0;
+}
+.evidence-row strong {
+  margin-right: 6px;
+}
+.evidence-ref {
+  display: inline-block;
+  margin-right: 8px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.evidence-ref .ref {
+  margin-right: 3px;
+}
+.proposal {
+  background: var(--light);
+  border-radius: 8px;
+  padding: 8px 10px;
+  justify-content: space-between;
+}
+.proposal span {
+  min-width: 0;
+  flex: 1 1 110px;
+}

@@ -10,6 +10,7 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
+from ..evidence import inspect_record
 from ..config import resolve_default_output_dir
 from ..models import AudioInput, PipelineResult, SummaryDocument, TranscriptDocument
 from ..records import clean_record, date_value, make_record
@@ -56,6 +57,16 @@ def _yaml_value(value):
 
 def markdown(record, *, include_transcript=True):
     r = clean_record(record)
+    evidence = inspect_record(r)["groups"]
+
+    def reference(group, index):
+        evidence_row = evidence[group][index]
+        ref = evidence_row["ref"]
+        suffix = f" [발언 {ref}](#line-{ref})" if ref and include_transcript else ""
+        if evidence_row["issues"]:
+            suffix += " · 확인 필요 (" + ", ".join(evidence_row["issues"]) + ")"
+        return suffix
+
     meta = {
         "title": r["title"],
         "date": r["date"],
@@ -87,7 +98,8 @@ def markdown(record, *, include_transcript=True):
             "## 요약",
             "",
             *(
-                ["- " + _escape(t) for t in r["summary"].splitlines() if t.strip()]
+                ["- " + _escape(t) + reference("summary", i)
+                 for i, t in enumerate(line for line in r["summary"].splitlines() if line.strip())]
                 or ["미입력"]
             ),
             "",
@@ -95,8 +107,7 @@ def markdown(record, *, include_transcript=True):
     )
     for key, label in (("decisions", "결정사항"), ("tasks", "액션 아이템")):
         lines.extend(["## " + label, ""])
-        for item in r[key]:
-            ref = item["source"]
+        for i, item in enumerate(r[key]):
             line = "- "
             if key == "tasks":
                 line += (
@@ -107,9 +118,7 @@ def markdown(record, *, include_transcript=True):
                     + " · "
                 )
             line += _escape(item["text"])
-            if ref and include_transcript:
-                line += f" [발언 {ref}](#line-{ref})"
-            lines.append(line)
+            lines.append(line + reference(key, i))
         if not r[key]:
             lines.append("등록된 항목이 없습니다.")
         lines.append("")

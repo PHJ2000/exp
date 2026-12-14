@@ -41,9 +41,38 @@ SUBJECT = re.compile(
     r"^(?:할 일|조치|액션|task|action|todo)?[:：]?\s*([가-힣A-Za-z]{2,16})\s*님(?:이|께서|은|는|[ ,])|^([A-Z][\w-]+)\s+will\b"
 )
 WEEKDAYS = "월화수목금토일"
+DATE_MENTION = re.compile(
+    r"(?<!\d)(?:\d{4}[-./년]\s*\d{1,2}[-./월]\s*\d{1,2}(?!\d)|\d{1,2}월\s*\d{1,2}일)"
+    r"|(?:다음\s*주|이번\s*주)?[ \t]{0,3}[월화수목금토일]요일"
+    r"|(?<!\w)(?:모레|내일|오늘|tomorrow|today)(?=까지|[ ,).]|$)",
+    re.IGNORECASE,
+)
+UNCERTAIN = re.compile(
+    r"아직\s*(?:검토|논의)|(?:할|될|일|해\s*볼)\s*(?:수도|예정일|것\s*같)"
+    r"|(?:하지|하기로|하기는|할\s*수)\s*(?:않|못|없)|하지는\s*않|지\s*못하"
+    r"|(?:다|야|냐|까|나요|까요)\s*[?？]|(?:^|\s)만약|(?:되면|하면|다면|다면야|있으면|없으면|라면)\s+"
+    r"|\b(?:if|unless|might|maybe|tentative|proposed|declined|no longer|not approved)\b",
+    re.IGNORECASE,
+)
+
+
+def sentences(raw: str):
+    for part in re.split(r"(?<=[.?!。？！])\s+|\n+", raw):
+        value = " ".join(part.split())
+        if value:
+            yield value
+
+
+def supported(text: str, group: str) -> bool:
+    if NEGATIVE.search(text) or UNCERTAIN.search(text) or FILLER.fullmatch(text):
+        return False
+    return bool((DECISION if group == "decisions" else ACTION).search(text))
 
 
 def due_date(text: str, meeting_date: str | None) -> str | None:
+    # Two dates can be a range, an earlier proposal or a correction.
+    if sum(1 for _ in DATE_MENTION.finditer(text)) > 1:
+        return None
     stamp = re.search(
         r"(?<!\d)(\d{4})[-./년]\s*(\d{1,2})[-./월]\s*(\d{1,2})(?!\d)", text
     )
@@ -86,12 +115,18 @@ def due_date(text: str, meeting_date: str | None) -> str | None:
 
 
 def owner(text, speaker):
-    explicit = EXPLICIT_OWNER.search(text) or SUBJECT.match(text)
+    explicit = list(EXPLICIT_OWNER.finditer(text))
+    if len(explicit) > 1 or re.search(r"\b(?:저희|우리|다들|각자|함께)\b|님(?:과|하고|이랑|,\s*[\w가-힣]+님)\s*", text):
+        return None
+    if explicit and re.match(r"\s*(?:[,、/&+]\s*@?[\w가-힣]|및\s+)", text[explicit[0].end():]):
+        return None
+    explicit = explicit[0] if explicit else SUBJECT.match(text)
     if explicit:
         name = explicit[1] or explicit[2]
-        if name.casefold() not in {"we", "they", "he", "she", "it", "you"}:
-            return name.rstrip(".")
-    if speaker and FIRST_PERSON.search(text):
+        if name.rstrip(".").casefold() in {"we", "they", "he", "she", "it", "you", "미정", "없음", "tbd", "everyone"}:
+            return None
+        return name.rstrip(".") or None
+    if speaker and FIRST_PERSON.search(text) and not re.search(r"\b(?:같이|함께)\b", text):
         return speaker
     return None
 
@@ -106,17 +141,15 @@ def from_transcript(doc: TranscriptDocument, meeting_date: str | None = None):
     candidates = []
     counts = Counter()
     for ref, row in enumerate(segments, 1):
-        for part in re.split(r"(?<=[.?!。])\s+|\n+", row.text):
-            text = " ".join(part.split())
+        for text in sentences(row.text):
             if not text or FILLER.fullmatch(text):
                 continue
             key = (row.speaker, text.casefold())
             if key in seen:
                 continue
             seen.add(key)
-            safe = not NEGATIVE.search(text)
-            decision = bool(safe and DECISION.search(text))
-            task = bool(safe and ACTION.search(text))
+            decision = supported(text, "decisions")
+            task = supported(text, "tasks")
             if decision and len(decisions) < 200:
                 decisions.append(DecisionItem(text=text, source=ref))
             if task and len(tasks) < 200:
@@ -153,8 +186,13 @@ def from_transcript(doc: TranscriptDocument, meeting_date: str | None = None):
         covered.update(tokens)
         if len(selected) == 4:
             break
-    summary = (
-        "\n".join(candidates[i][1][:360] for i in sorted(selected))
-        or segments[0].text.strip()[:360]
-    )
+    # Keep complete sentences so the exported link can be verified later.
+    lines = []
+    remaining = 20_000
+    for index in sorted(selected):
+        phrase = candidates[index][1]
+        if len(phrase) <= remaining:
+            lines.append(phrase)
+            remaining -= len(phrase) + 1
+    summary = "\n".join(lines) or next(sentences(segments[0].text), "")
     return summary, decisions, tasks

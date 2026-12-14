@@ -19,7 +19,8 @@ from urllib.parse import unquote
 from .io.imports import AUDIO_TYPES, import_text
 from .io.output_writer import markdown
 from .models import AudioInput
-from .records import date_value, extract, regenerate, text
+from .evidence import inspect_record
+from .records import clean_record, date_value, extract, regenerate, text
 from .store import Conflict, Library, Missing
 from .stt.transcribe import TranscriptionError, transcribe_audio
 
@@ -83,6 +84,8 @@ class Book(ThreadingHTTPServer):
             return self.library.create(params.get("doc"))
         if task == "regenerate":
             return {"doc": regenerate(params.get("doc"), ollama=self.ollama)}
+        if task == "evidence":
+            return inspect_record(clean_record(params.get("doc")))
         if task == "markdown":
             return {
                 "file": markdown(
