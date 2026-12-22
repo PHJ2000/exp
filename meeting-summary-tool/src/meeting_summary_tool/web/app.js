@@ -1395,15 +1395,21 @@ $("#restoreFile").onchange = async (e) => {
     const backup = JSON.parse(await file.text());
     if (backup?.schema !== "meeting-book/1")
       throw Error("회의첩에서 저장한 JSON 백업을 선택하세요.");
-    if (!confirm("백업을 새 회의로 불러올까요? 기존 회의는 유지됩니다."))
+    if (busy || !confirm("백업을 새 회의로 불러올까요? 기존 회의는 유지됩니다."))
       return;
-    if (current && dirty) await save();
     if (page === "new" && dirty && !confirm("저장하지 않은 입력을 닫을까요?"))
       return;
-    const result = await api("import", { doc: backup });
-    openRecord(result);
-    await refresh();
-    toast("새 회의로 복원했습니다.");
+    // 복원 중 새 편집이 생기면 새 문서로 넘어갈 때 유실될 수 있다.
+    busySet(true);
+    try {
+      if (current && dirty) await save();
+      const result = await api("import", { doc: backup });
+      openRecord(result);
+      await refresh();
+      toast("새 회의로 복원했습니다.");
+    } finally {
+      busySet(false);
+    }
   } catch (e) {
     error(
       e instanceof SyntaxError ? "JSON 백업 파일을 확인하세요." : e.message,

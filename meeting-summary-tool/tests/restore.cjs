@@ -1,0 +1,56 @@
+// 복원 요청이 느려도 다른 회의에 입력한 내용이 사라지지 않아야 한다.
+const assert = require("node:assert/strict");
+
+module.exports = async function restore(p, act, doc, title) {
+  const original = "복원 전에 쓴 메모";
+  await p.locator("#summary").fill(original);
+  const imported = { ...doc, title: "복원본", summary: "불러온 원문" };
+  const file = {
+    name: "회의.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(imported)),
+  };
+
+  let resume;
+  const hold = new Promise((resolve) => { resume = resolve; });
+  const delay = async (route) => {
+    if (route.request().postDataJSON().action === "import") await hold;
+    await route.continue();
+  };
+  await p.route("**/api", delay);
+  const request = p.waitForRequest((r) =>
+    r.url().endsWith("/api") && r.postDataJSON().action === "import",
+  );
+  p.once("dialog", (dialog) => dialog.accept());
+  await p.setInputFiles("#restoreFile", file);
+  await request;
+  const locked = await p.locator("#main").evaluate((el) => el.inert);
+  const extra = "복원 대기 중 입력한 메모";
+  try {
+    if (!locked) await p.locator("#summary").fill(extra);
+  } finally {
+    resume();
+  }
+  await p.waitForFunction(() => document.querySelector("#summary")?.value === "불러온 원문");
+  await p.unroute("**/api", delay);
+  await act("library");
+  await p.locator(".listcard .open").filter({ hasText: title }).first().click();
+  assert.equal(await p.locator("#summary").inputValue(), locked ? original : extra);
+  assert.equal(locked, true);
+  assert.equal(await p.locator("#main").evaluate((el) => el.inert), false);
+
+  // 실패 후 잠금이 풀리고 원래 문서를 계속 편집할 수 있다.
+  const fail = (route) => route.fulfill({
+    status: 422, json: { error: "복원 테스트 오류" },
+  });
+  await p.route("**/api", fail);
+  p.once("dialog", (dialog) => dialog.accept());
+  await p.setInputFiles("#restoreFile", { ...file, name: "다른 회의.json" });
+  await p.locator("#alert").filter({ hasText: "복원 테스트 오류" }).waitFor();
+  await p.unroute("**/api", fail);
+  assert.equal(await p.locator("#main").evaluate((el) => el.inert), false);
+  assert.equal(await p.locator("#summary").inputValue(), original);
+  await act("hideAlert");
+  await p.locator("#summary").fill(doc.summary);
+  await act("save");
+  await p.getByText("저장됨", { exact: true }).waitFor();
+};

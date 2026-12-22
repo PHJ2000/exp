@@ -226,6 +226,10 @@ async function run() {
         "서연",
       );
       assert(!fs.readFileSync(await file.path(), "utf8").includes("local-review"));
+      if (width === 1280)
+        await require("./restore.cjs")(
+          p, act, JSON.parse(fs.readFileSync(await file.path(), "utf8")), "예제 " + width,
+        );
       await omissions(p, act, width);
       await act("archive");
       await p.locator("#search").waitFor();
