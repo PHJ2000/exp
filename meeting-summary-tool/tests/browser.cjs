@@ -113,7 +113,8 @@ async function run() {
         : {},
     );
     for (const width of [1280, 375, 820]) {
-      const p = await browser.newPage({ viewport: { width, height: 850 } });
+      const context = await browser.newContext({ viewport: { width, height: 850 } });
+      const p = await context.newPage();
       p.setDefaultTimeout(8000);
       const errors = [];
       p.on("pageerror", (e) => errors.push(e.message));
@@ -231,10 +232,12 @@ async function run() {
           p, act, JSON.parse(fs.readFileSync(await file.path(), "utf8")), "예제 " + width,
         );
       await omissions(p, act, width);
+      if (width === 1280)
+        await require("./restore.cjs").checkConflict(p, act, url, "예제 " + width);
       await act("archive");
       await p.locator("#search").waitFor();
       assert.deepEqual(errors, []);
-      await p.close();
+      await context.close();
       console.log("구간 재생·연결 해제·누락 추가·근거 수정·되돌리기·재열기·백업 통과", engine, width);
     }
   } finally {

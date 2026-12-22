@@ -70,6 +70,8 @@ python -m venv .venv
 - 전체 Markdown에는 발언 원문과 근거 링크가 추가됩니다.
 - JSON 백업에는 다시 편집할 수 있는 회의 한 건을 담습니다. **백업 불러오기**는 원본을 유지하고 새 항목을 만듭니다. 전체 저장소를 보존하려면 앱을 종료한 뒤 저장소 폴더를 별도 위치에 복사하세요.
 
+자동 저장과 직접 저장을 함께 눌러도 각 회의의 변경은 수정 번호 순으로 전송합니다. 다른 탭에서 먼저 저장한 경우에는 **내 편집본 백업**으로 지금 화면의 내용을 받은 뒤 **다시 열기**로 서버에 저장된 내용을 확인하세요. 백업을 새 회의로 불러오는 동안에는 입력이 잠깁니다. 실패하면 원래 회의에서 편집을 계속할 수 있습니다.
+
 ## 터미널로 파일 처리
 
 ~~~sh
@@ -92,6 +94,7 @@ python scripts/package.py --windows
 # 선택 사항. Node.js가 있는 환경에서 pyz 브라우저 회귀 검사
 npm install --no-save --no-package-lock playwright@1.66.0
 npx playwright install chromium
+node --test tests/editor.test.mjs
 node tests/browser.cjs
 ~~~
 

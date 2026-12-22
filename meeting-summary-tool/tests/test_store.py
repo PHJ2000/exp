@@ -110,7 +110,10 @@ class ServerTests(unittest.TestCase):
         return reply.status, raw, reply.headers
 
     def test_static_py_resources(self):
-        for asset in ["/", "/app.js", "/style.css", "/icon.svg"]:
+        for asset in [
+            "/", "/app.js", "/style.css", "/icon.svg",
+            "/library.js", "/ui.js", "/api.js", "/draft.js", "/recording.js", "/evidence.js",
+        ]:
             status, body, headers = self.call(method="GET", path=asset)
             self.assertEqual(status, 200)
             self.assertNotIn(self.server.token.encode(), body)

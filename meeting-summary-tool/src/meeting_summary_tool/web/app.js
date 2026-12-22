@@ -1,60 +1,14 @@
-"use strict";
-const paths = {
-  plus: "M12 5v14M5 12h14",
-  book: "M5 3h14v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 3v18m4-13h5m-5 4h4",
-  check:
-    "M5 12l4 4L20 5M20 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9",
-  archive: "M3 4h18v4H3zM5 8v12h14V8m-9 4h4",
-  lock: "M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3m-4 4v3",
-  help: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM9 9a3 3 0 1 1 4.4 2.6q-1.4.8-1.4 2M12 17v.1",
-  restore: "M4 10a8.5 8.5 0 1 1 2 8M4 5v5h5m3-3v5l3 2",
-  file: "M6 3h8l5 5v13H5V3h1Zm7 0v6h6m-11 4h8m-8 4h6",
-  arrow: "M5 12h14m-6-6 6 6-6 6",
-  back: "M19 12H5m6-6-6 6 6 6",
-  down: "M12 3v12M7 10l5 5 5-5M4 16v4h16v-4",
-  pen: "m15 5 4 4m-5-3 3-3 4 4-13 13-5 1 1-5Z",
-  close: "M6 6l12 12M18 6 6 18",
-  done: "M4 12l5 5L20 6",
-  sample: "M8 5v14l11-7Z",
-  ref: "M4 5h16v12h-9l-5 4v-4H4zM8 9h8m-8 4h5",
-  replay: "M4 11a8 8 0 1 1 2 7M4 5v6h6",
-  trash: "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15m-8 5v6m4-6v6",
-};
-const $ = (s) => document.querySelector(s),
-  $$ = (s) => [...document.querySelectorAll(s)];
+import { api } from "./api.js";
+import { $, $$, esc, icon, dateNow, shortDate, stamp, attr, button, blank } from "./ui.js";
+import { listMarkup, isLate } from "./library.js";
+import { Draft } from "./draft.js";
+import { marker, groupNames, createInspection, inspectionMarkup } from "./evidence.js";
+import { recordingTypes, setRecording, updateRecording, attachPlayer, stopPlayback } from "./recording.js";
+
 const main = $("#main"),
   modal = $("#modal"),
   state = $("#saveState");
-const esc = (s) =>
-  String(s ?? "").replace(
-    /[&<>"']/g,
-    (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        c
-      ],
-  );
-const icon = (k) =>
-  `<svg aria-hidden="true" class="i" viewBox="0 0 24 24"><path d="${paths[k]}"/></svg>`;
 $$("i[data-icon]").forEach((el) => (el.outerHTML = icon(el.dataset.icon)));
-const dateNow = () => {
-  const now = new Date();
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60000)
-    .toISOString()
-    .slice(0, 10);
-};
-const shortDate = (day) => day.replaceAll("-", ". ");
-const stamp = (s) =>
-  s == null
-    ? ""
-    : new Date(Math.floor(s) * 1000)
-        .toISOString()
-        .slice(11, 19)
-        .replace(/^00:/, "");
-const attr = (key, i) => `data-do="${key}" data-i="${i}"`;
-const button = (action, name, ico = "", cls = "", data = "") =>
-  `<button type="button" class="${cls}" data-do="${action}" ${data}>${ico ? icon(ico) : ""}${name}</button>`;
-const blank = (title, detail = "", extra = "") =>
-  `<section class="empty"><h2>${title}</h2><p>${detail}</p>${extra}</section>`;
 const example = `[00:00] 지윤: 이번 회의에서는 공개 일정과 고객 안내를 정리해요.
 [00:18] 한결: 지난 테스트에서 가입을 마치지 못한 분이 세 명 있었어요.
 [00:35] 지윤: 초대장에 가입 예시를 넣기로 했습니다.
@@ -63,23 +17,14 @@ const example = `[00:00] 지윤: 이번 회의에서는 공개 일정과 고객 
 [02:08] 지윤: 첫 공개 인원은 스무 명으로 확정했습니다.
 [02:34] 소라: 유료 전환 시점은 아직 미정입니다.
 [03:10] 지윤: 다음 주 월요일까지 참여자 명단을 공유할게요.`;
-const token =
-  location.hash.slice(1) || sessionStorage.getItem("meeting-key") || "";
-if (location.hash) {
-  sessionStorage.setItem("meeting-key", token);
-  history.replaceState(null, "", "/");
-}
 let options = {},
   items = [],
   page = "",
   current = null,
   sourceFile = null,
   busy = false,
-  dirty = false,
-  version = 0,
-  blocked = false,
-  editorTimer,
-  saving = null,
+  newDirty = false,
+  draft = null,
   toastTimer,
   slice = 0,
   query = "",
@@ -107,40 +52,6 @@ function error(message) {
   $("#alert").innerHTML =
     esc(message) + button("hideAlert", "닫기", "", "small");
   $("#alert").hidden = false;
-}
-async function api(action, fields = {}, file = null) {
-  const headers = {
-    "X-Book-Key": token,
-    "Content-Type": file ? "application/octet-stream" : "application/json",
-  };
-  if (file) {
-    const { language, ...meta } = fields;
-    headers["X-Metadata"] = encodeURIComponent(JSON.stringify(meta));
-    headers["X-Language"] = language;
-    headers["X-Media-Suffix"] = "." + file.name.split(".").pop().toLowerCase();
-  }
-  let res;
-  try {
-    res = await fetch(file ? "/audio" : "/api", {
-      method: "POST",
-      headers,
-      body: file ?? JSON.stringify({ action, ...fields }),
-      cache: "no-store",
-    });
-  } catch {
-    throw Error(
-      "앱 연결이 끊겼습니다. 실행한 터미널을 확인하세요. 편집 중이면 JSON 백업을 먼저 받아 두세요.",
-    );
-  }
-  const payload = await res.json().catch(() => ({
-    error: "요청을 읽지 못했습니다. 파일이나 회의 정보의 크기를 줄여 보세요.",
-  }));
-  if (!res.ok) {
-    const e = Error(payload.error);
-    e.code = res.status;
-    throw e;
-  }
-  return payload;
 }
 function heading(name, buttons = "") {
   $("#place").textContent = name;
@@ -241,7 +152,7 @@ function newPage() {
     make().catch((e) => error(e.message));
   };
   $("#create").oninput = (e) => {
-    if (e.target.id !== "pick") dirty = true;
+    if (e.target.id !== "pick") newDirty = true;
   };
 }
 function resetFile() {
@@ -278,7 +189,7 @@ async function choose(file) {
   )
     return;
   sourceFile = { file, audio, ext };
-  dirty = true;
+  newDirty = true;
   $("#filename").textContent = file.name;
   $("#filetype").textContent = audio
     ? "이 PC에서 음성 인식 · 최대 2시간"
@@ -309,7 +220,7 @@ async function make() {
   busySet(true);
   try {
     const saved = await api("create", fields, audio ? sourceFile.file : null);
-    dirty = false;
+    newDirty = false;
     const recordingFile = audio ? sourceFile.file : null;
     sourceFile = null;
     openRecord(saved, recordingFile);
@@ -335,71 +246,10 @@ function library() {
   drawList();
 }
 function drawList() {
-  const q = $("#search").value.trim().toLocaleLowerCase(),
-    type = $("#filter").value;
-  const includes = (x) => x.toLocaleLowerCase().includes(q);
-  const records = items.filter((m) => m.archived === (page === "archived"));
-  const id = (m) => `data-id="${m.id}"`;
-  const list = $("#list");
-  if (page === "tasks") {
-    const tasks = records
-      .flatMap((m) => m.tasks.map((t, i) => ({ ...t, m, i })))
-      .filter(
-        (t) =>
-          includes([t.m.title, t.owner, t.text].join(" ")) &&
-          (!type ||
-            (type === "done"
-              ? t.done
-              : !t.done && (type !== "late" || isLate(t)))),
-      )
-      .sort((a, b) => (a.due || "z").localeCompare(b.due || "z"));
-    $("#results").textContent = `할 일 ${tasks.length}개`;
-    list.innerHTML =
-      tasks
-        .map(
-          (t) => `<article class="paper taskrow ${t.done ? "done" : ""}">
-   <input type="checkbox" aria-label="${esc(t.text)} 완료" data-task="${t.i}" ${id(t.m)} ${t.done ? "checked" : ""}>
-   <div class="taskinfo"><p class="tasktitle">${esc(t.text)}</p><div class="meta"><span>${esc(t.owner || "담당 미정")}</span><span class="${isLate(t) ? "late" : ""}">${t.due ? shortDate(t.due) : "기한 미정"} ${isLate(t) ? "· 기한 지남" : ""}</span>
-   <span>${esc(t.m.title)}</span></div></div>${button("open", "회의록", "arrow", "small", id(t.m))}</article>`,
-        )
-        .join("") ||
-      blank("해당하는 할 일이 없습니다", "검색어나 상태를 바꿔 보세요.");
-  } else {
-    const rows = records.filter(
-      (m) =>
-        includes(
-          [
-            m.title,
-            ...m.attendees,
-            ...m.tasks.flatMap((t) => [t.owner, t.text]),
-          ].join(" "),
-        ) &&
-        (!type || m.reviewed === (type === "reviewed")),
-    );
-    $("#results").textContent = `회의 ${rows.length}건`;
-    list.innerHTML =
-      rows
-        .map(
-          (
-            m,
-          ) => `<article class="listcard paper"><button class="open" data-do="open" ${id(m)}><span class="cardtitle">${esc(m.title)}</span>
-   <span class="meta"><span>${shortDate(m.date)}</span><span>${esc(m.attendees.slice(0, 4).join(", ") || "참석자 미입력")}</span></span></button>
-   <div class="buttons"><span class="badge ${m.reviewed ? "" : "draft"}">${m.reviewed ? "검토 완료" : "검토 전"}</span>
-   ${m.archived ? button("restore", "복원", "restore", "small", id(m)) + button("delete", "삭제", "trash", "danger small", id(m)) : `<span class="remaining">남은 일 ${m.tasks.filter((t) => !t.done).length}</span>`}</div></article>`,
-        )
-        .join("") ||
-      blank(
-        records.length
-          ? "검색 결과가 없습니다"
-          : page === "archived"
-            ? "보관한 회의가 없습니다"
-            : "아직 회의록이 없습니다",
-        records.length ? "검색 조건을 바꿔 보세요." : "",
-        page === "library" ? button("new", "새 회의", "plus", "primary") : "",
-      );
-  }
+  const result = listMarkup(items, page, $("#search").value, $("#filter").value);
+  $("#results").textContent = result.count;
+  $("#list").innerHTML = result.html;
 }
-const isLate = (t) => !t.done && t.due && t.due < dateNow();
 async function changeTask(input) {
   const ref = items.find((r) => r.id === input.dataset.id);
   input.disabled = true;
@@ -422,13 +272,18 @@ async function changeTask(input) {
   }
 }
 function openRecord(record, recordingFile = null) {
-  clearTimeout(editorTimer);
+  draft?.close();
   setRecording(recordingFile);
   current = record;
   page = "editor";
-  dirty = false;
-  blocked = false;
-  version = 0;
+  newDirty = false;
+  draft = new Draft(record, {
+    write: (payload) => api("save", payload),
+    label: saveLabel,
+    onSaved: updateOverview,
+    onConflict: () => { $("#recovery").hidden = false; },
+    onError: (e) => error(e.message),
+  });
   undo = null;
   highlight = null;
   query = "";
@@ -441,88 +296,47 @@ function saveLabel(message, warn = false) {
   state.textContent = message;
   state.classList.toggle("error", warn);
 }
+function updateOverview(record) {
+  const found = items.find((m) => m.id === record.id);
+  if (!found) return;
+  const { title, date, attendees, tasks, reviewed } = record.doc;
+  Object.assign(found, {
+    title, date, attendees, tasks: structuredClone(tasks), reviewed, rev: record.rev,
+  });
+  sidebar();
+}
+
 function changed() {
   if (!current || current.archived) return;
   invalidateInspection();
-  dirty = true;
-  version++;
-  clearTimeout(editorTimer);
-  if (blocked) return;
-  saveLabel("변경됨");
-  editorTimer = setTimeout(() => save().catch((e) => error(e.message)), 850);
+  draft.changed();
 }
+
 async function save() {
-  clearTimeout(editorTimer);
-  if (!current || !dirty) return;
-  if (blocked) throw Error("현재 편집본을 JSON으로 백업한 뒤 다시 여세요.");
-  if (saving) {
-    await saving;
-    if (dirty) await save();
-    return;
-  }
-  const at = version,
-    record = current;
-  saveLabel("저장 중…");
-  saving = (async () => {
-    try {
-      const response = await api("save", {
-        id: record.id,
-        rev: record.rev,
-        doc: record.doc,
-      });
-      record.rev = response.rev;
-      if (at === version) {
-        dirty = false;
-        saveLabel("저장됨");
-      }
-      const found = items.find((m) => m.id === record.id);
-      if (found) {
-        const { title, date, attendees, tasks, reviewed } = record.doc;
-        Object.assign(found, {
-          title,
-          date,
-          attendees,
-          tasks: structuredClone(tasks),
-          reviewed,
-          rev: response.rev,
-        });
-        sidebar();
-      }
-    } catch (e) {
-      if (e.code === 409 || e.code === 404) {
-        blocked = true;
-        $("#recovery").hidden = false;
-      }
-      saveLabel("저장 안 됨", true);
-      throw e;
-    } finally {
-      saving = null;
-    }
-  })();
-  await saving;
-  if (record === current && dirty && at !== version) await save();
+  await draft?.flush();
 }
+
 async function leave() {
   if (busy) return false;
   if (
     page === "new" &&
-    dirty &&
+    newDirty &&
     !confirm("입력 중인 새 회의를 닫을까요? 아직 저장하지 않았습니다.")
   )
     return false;
-  if (page === "editor" && dirty) {
-    if (blocked) {
+  if (page === "editor" && draft?.dirty) {
+    if (draft.blocked) {
       if (!confirm("이 탭의 미저장 편집을 버리고 닫을까요?")) return false;
     } else {
       await save();
-      if (dirty) return false;
+      if (draft.dirty) return false;
     }
   }
-  clearTimeout(editorTimer);
+  draft?.cancelTimer();
   return true;
 }
 async function go(where, id) {
-  if (page === "new" && where === "new" && !dirty) return;
+  if (page === "new" && where === "new" && !newDirty) return;
   if (!(await leave())) return;
   busySet(true);
   try {
@@ -531,9 +345,11 @@ async function go(where, id) {
       return;
     }
     await refresh();
-    dirty = false;
+    newDirty = false;
     sourceFile = null;
     setRecording(null);
+    draft?.close();
+    draft = null;
     current = null;
     page = where;
     sidebar();
@@ -554,15 +370,8 @@ function entryMarker(entry) {
     ? marker(entry.source)
     : '<span class="late">근거 재확인</span>';
 }
-const marker = (ref) =>
-  ref
-    ? `<button type="button" class="ref" ${attr("source", ref - 1)}>${icon("ref")} 발언 ${ref}</button>`
-    : "";
 let inspection = null;
 let requestNumber = 0;
-const groupNames = { summary: "요약", decisions: "결정", tasks: "할 일" };
-const fieldNames = { owner: "담당자", due: "기한", source: "근거 발언" };
-
 function invalidateInspection() {
   requestNumber++;
   inspection = null;
@@ -576,7 +385,7 @@ function invalidateInspection() {
 }
 
 async function inspectEvidence() {
-  const at = version,
+  const at = draft.version,
     selected = current,
     id = ++requestNumber;
   const check = $("#inspect"),
@@ -586,28 +395,13 @@ async function inspectEvidence() {
   try {
     const result = await api("evidence", { doc: doc() });
     if (
-      at !== version ||
       current !== selected ||
+      at !== draft.version ||
       id !== requestNumber ||
       !check.isConnected
     )
       return;
-    const summary = doc()
-      .summary.split(/\r\n|[\r\n\u2028\u2029]/)
-      .filter((t) => t.trim());
-    const entries = [];
-    for (const [key, group] of Object.entries(result.groups)) {
-      group.forEach((item, i) => {
-        const line = key === "summary" ? summary[i] : doc()[key][i].text;
-        entries.push({ ...item, key, i, line });
-      });
-    }
-    inspection = {
-      entries,
-      result,
-      offset: 0,
-      flaggedOnly: result.flagged > 0,
-    };
+    inspection = createInspection(result, doc());
     const count = result.missing.items.length;
     label.textContent = `전체 ${result.checked}건 · 확인 필요 ${result.flagged}건` +
       (count ? ` · 누락 후보 ${count}건${result.missing.more ? " 이상" : ""}` : "");
@@ -623,80 +417,10 @@ async function inspectEvidence() {
   }
 }
 
-function missingSuggestions(result) {
-  const { items, more } = result.missing;
-  if (!items.length) return "";
-  const visible = inspection.showMissing || 5;
-  const rows = items.slice(0, visible).map(({ group, entry, alreadyLinked }, i) => {
-    const segment = doc().segments[entry.source - 1];
-    const label = groupNames[group];
-    const meta = group === "tasks"
-      ? `<p class="sub">담당자 ${esc(entry.owner || "미정")} · 기한 ${esc(entry.due || "미정")}</p>`
-      : "";
-    return `<div class="evidence-row">
-       <strong>${label} 후보</strong>${marker(entry.source)} ${esc(segment.speaker || "화자 미지정")} ${stamp(segment.start)}
-       <p>${esc(entry.text)}</p>${meta}
-       ${alreadyLinked ? '<p class="late">이 발언에 연결된 항목이 있습니다. 중복인지 확인하세요.</p>' : ""}
-       ${current.archived ? "" : button("addMissing", label + " 추가", "plus", "small", `data-i="${i}" aria-label="발언 ${entry.source}의 ${label} 추가"`)}
-    </div>`;
-  }).join("");
-  return `<details id="suggestions"${inspection.expanded ? " open" : ""}>
-    <summary>누락 후보 ${items.length}건${more ? " 이상" : ""} 확인</summary>
-    <p class="sub">원문에 있는 결정·약속 표현입니다. 문장을 고쳐 썼거나 일부러 뺀 항목도 포함될 수 있습니다. 선택한 항목만 추가합니다.</p>
-    ${rows}
-    ${items.length > visible ? button("moreMissing", "후보 더 보기", "", "small") : ""}
-    ${more ? '<p class="sub">앞 80건까지 표시합니다. 필요한 항목을 반영한 뒤 다시 대조하세요.</p>' : ""}
-  </details>`;
-}
-
 function renderInspection() {
-  const pane = $("#evidenceBox"),
-    { entries, offset, flaggedOnly, result } = inspection;
-  const subset = entries.filter((r) => !flaggedOnly || r.issues.length);
-  const limit = 20;
+  const pane = $("#evidenceBox");
   pane.hidden = false;
-  const rows = subset
-    .slice(offset, offset + limit)
-    .map((row) => {
-      const { key, i, line, ref, issues, matches, changes } = row;
-      const refs = ref ? [ref] : matches;
-      const old = key === "summary" ? null : doc()[key][i].source;
-      const detail =
-        old && !ref
-          ? `<p class="sub">기존 연결 · 발언 ${old} (문장 불일치)</p>`
-          : "";
-      const pointers = refs
-        .map((n) => {
-          const seg = doc().segments[n - 1];
-          return `<span class="evidence-ref">${marker(n)} ${esc(seg.speaker || "화자 미지정")} ${stamp(seg.start)}</span>`;
-        })
-        .join("");
-      const proposals = current.archived
-        ? ""
-        : Object.entries(changes)
-            .map(([field, value]) => {
-              const previous = doc()[key][i][field];
-              const name = fieldNames[field];
-              const attr = `data-group-key="${key}" data-i="${i}" data-field="${field}"`;
-              return `<div class="proposal"><span>${name} · ${esc(previous || "미정")} → <b>${esc(value)}</b></span>
-         ${button("applyEvidence", "반영", "check", "small", attr + ` aria-label="${groupNames[key]} ${i + 1}번 ${name} 반영"`)}</div>`;
-            })
-            .join("");
-      return `<div class="evidence-row" data-result="${key}-${i}">
-      <strong>${groupNames[key]} ${i + 1}</strong> <span class="${issues.length ? "late" : "sub"}">${esc(issues.join(" · ") || "문장 일치")}</span>
-      <p>${esc(line)}</p>${detail}${pointers}
-      ${!ref && row.count > refs.length ? `<p class="sub">같은 문장이 나온 ${row.count}개 발언 중 앞 5개입니다.</p>` : ""}
-      ${proposals}</div>`;
-    })
-    .join("");
-  pane.innerHTML = `<div class="tools">
-    ${result.flagged ? button("filterEvidence", flaggedOnly ? "전체 보기" : "확인 필요만 보기", "", "small") : ""}
-    ${button("closeEvidence", "대조 접기", "", "small")}
-   </div><p class="sub">공백을 정리한 뒤 문장 전체를 비교합니다. 직접 요약한 표현도 차이로 표시됩니다. 담당자와 날짜 제안은 반영하기 전에 원문을 확인하세요.</p>
-   ${missingSuggestions(result)}
-   ${rows || "<p>비교할 요약이나 항목이 없습니다.</p>"}
-   <div class="tools">${offset ? button("earlierEvidence", "이전 20건", "", "small") : ""}
-    ${offset + limit < subset.length ? button("laterEvidence", "다음 20건", "", "small") : ""}</div>`;
+  pane.innerHTML = inspectionMarkup(inspection, current);
 }
 
 async function evidenceAction(action, el, i) {
@@ -719,7 +443,7 @@ async function evidenceAction(action, el, i) {
     return;
   }
   if (action === "addMissing") {
-    if (current.archived || blocked || !el.isConnected) return;
+    if (current.archived || draft.blocked || !el.isConnected) return;
     const proposal = inspection.result.missing.items[i];
     if (!proposal) return;
     const { entry, group } = proposal;
@@ -741,7 +465,7 @@ async function evidenceAction(action, el, i) {
     return;
   }
   if (action === "applyEvidence") {
-    if (current.archived || blocked) return;
+    if (current.archived || draft.blocked) return;
     const { groupKey: group, field } = el.dataset;
     const item = inspection.result.groups[group][i];
     if (!Object.hasOwn(item.changes, field)) return;
@@ -801,9 +525,9 @@ function editor(preserve = false) {
       button("export", "내보내기", "down", "primary"),
   );
   if (!read)
-    saveLabel(blocked ? "저장 안 됨" : dirty ? "변경됨" : "저장됨", blocked);
+    saveLabel(draft.blocked ? "저장 안 됨" : draft.dirty ? "변경됨" : "저장됨", draft.blocked);
   main.innerHTML = `<article class="editor">
- <div id="recovery" class="notice" ${blocked ? "" : "hidden"}>다른 창에서 바뀌어 덮어쓰지 않았습니다. ${button("backup", "내 편집본 백업", "down", "small")} ${button("reopen", "다시 열기", "restore", "small")}</div>
+ <div id="recovery" class="notice" ${draft.blocked ? "" : "hidden"}>다른 창에서 바뀌어 덮어쓰지 않았습니다. ${button("backup", "내 편집본 백업", "down", "small")} ${button("reopen", "다시 열기", "restore", "small")}</div>
  <div class="headline"><div class="intro">
  <span class="badge ${r.reviewed ? "" : "draft"}">${r.reviewed ? "검토 완료" : "검토 전 초안"}</span>
  <h1>${esc(r.title)}</h1>
@@ -840,7 +564,7 @@ function editor(preserve = false) {
  <div id="segments" class="segment-list"></div><div id="pager" class="pager"></div>
  ${read ? "" : `<div class="tools">${button("regenerate", "원문으로 다시 정리", "replay", "small")}<span class="sub">발언을 눌러 수정</span></div>`}
  </section></div></article>`;
-  updateRecording();
+  updateRecording(doc().segments);
   $("#recordingFile").onchange = (e) => {
     const input = e.target, file = input.files[0];
     input.value = "";
@@ -851,7 +575,7 @@ function editor(preserve = false) {
       return;
     }
     setRecording(file);
-    updateRecording();
+    updateRecording(doc().segments);
   };
   $("#find").oninput = (e) => {
     query = e.target.value;
@@ -911,91 +635,14 @@ function focusSource(i) {
 function snapshot() {
   undo = structuredClone(doc());
 }
-// Only the current tab may refer to the local recording. No blob URL or
-// file handle belongs in a saved document or its backup.
-const recordingTypes = [
-  "wav", "mp3", "m4a", "flac", "aac", "ogg", "opus", "mp4", "webm", "mov",
-];
-let recording = null;
-function stopPlayback() {
-  const player = $("#listenPlayer");
-  if (!player) return;
-  player.pause();
-  player.onloadedmetadata = player.onerror = player.ontimeupdate = null;
-  player.removeAttribute("src");
-  player.load();
-  player.remove();
-}
 modal.addEventListener("close", () => {
   if (!modal.open) stopPlayback();
 });
-function setRecording(file) {
-  stopPlayback();
-  if (recording) URL.revokeObjectURL(recording.url);
-  recording = file ? { url: URL.createObjectURL(file), name: file.name } : null;
-}
-function updateRecording() {
-  const panel = $("#listening");
-  if (!panel) return;
-  panel.hidden = !doc().segments.some((row) => row.start != null);
-  $('[data-do="detachFile"]').hidden = !recording;
-  $("#recordingState").textContent = recording
-    ? recording.name + " · 이 탭에서만 연결됨. 발언을 눌러 해당 구간을 들을 수 있습니다."
-    : "원본을 선택하면 발언 시각부터 들을 수 있습니다. 녹음은 회의록에 저장되지 않습니다.";
-}
 window.addEventListener("pagehide", () => {
   setRecording(null);
-  if (current) updateRecording();
+  if (current) updateRecording(doc().segments);
 });
 
-function attachPlayer(index) {
-  const segment = doc().segments[index];
-  if (!recording || segment.start == null) return;
-  const start = segment.start;
-  const next = doc().segments.slice(index + 1).find((s) => s.start > start);
-  const end = segment.end > start ? segment.end : next?.start;
-  const section = document.createElement("div");
-  section.className = "listen";
-  section.innerHTML = `<div class="tools"><button type="button" class="small" id="listenClip" disabled>이 구간 듣기</button>
-    <span class="sub" id="clipInfo" role="status">녹음을 확인하는 중…</span></div>
-    <audio id="listenPlayer" controls preload="metadata" aria-label="원본 녹음"></audio>`;
-  $("#modalTitle").after(section);
-  const player = $("#listenPlayer"), clip = $("#listenClip"), info = $("#clipInfo");
-  let stop = null;
-  function unavailable(message) {
-    info.textContent = message;
-    clip.disabled = true;
-    player.hidden = true;
-  }
-  player.onerror = () => unavailable("브라우저에서 이 형식을 재생할 수 없습니다. 다른 파일을 연결하세요.");
-  player.onloadedmetadata = () => {
-    if (start >= player.duration) {
-      unavailable("발언 시각이 녹음보다 깁니다. 연결한 파일을 확인하세요.");
-      return;
-    }
-    const finish = Math.min(end ?? player.duration, player.duration);
-    info.textContent = `${stamp(start)} – ${stamp(finish)} · 원본 파일을 확인하세요.`;
-    player.currentTime = start;
-    clip.disabled = false;
-    clip.onclick = async () => {
-      stop = finish;
-      player.currentTime = start;
-      try {
-        await player.play();
-      } catch {
-        if (player.isConnected && modal.open)
-          info.textContent = "아래 재생 버튼을 누르거나 파일을 다시 연결하세요.";
-      }
-    };
-  };
-  player.ontimeupdate = () => {
-    if (stop !== null && player.currentTime >= stop) {
-      player.pause();
-      stop = null;
-    }
-  };
-  player.src = recording.url;
-}
 function editSegment(i) {
   const s = doc().segments[i];
   if (current.archived) {
@@ -1148,16 +795,17 @@ async function move(action, id) {
     !confirm("보관한 회의를 영구 삭제할까요? 이 작업은 되돌릴 수 없습니다.")
   )
     return;
-  if (current && dirty) await save();
+  if (draft?.dirty) await save();
   busySet(true);
   try {
     await api(action, { id: ref.id, rev: ref.rev });
   } finally {
     busySet(false);
   }
+  draft?.close();
+  draft = null;
   current = null;
-  dirty = false;
-  clearTimeout(editorTimer);
+  newDirty = false;
   await go(
     action === "archive"
       ? "library"
@@ -1217,7 +865,7 @@ async function click(el) {
     resetFile();
     $("#title").value = "첫 공개 준비 회의";
     $("#body").value = example;
-    dirty = true;
+    newDirty = true;
     $("#make").focus();
     return;
   }
@@ -1269,13 +917,13 @@ async function click(el) {
   }
   if (action === "detachFile") {
     setRecording(null);
-    updateRecording();
+    updateRecording(doc().segments);
     $('[data-do="connectFile"]').focus();
     return;
   }
   if (action === "segment") {
     editSegment(i);
-    attachPlayer(i);
+    attachPlayer(doc().segments, i);
     return;
   }
   if (current.archived) return;
@@ -1349,7 +997,7 @@ async function click(el) {
     changed();
     editor(true);
     if (action === "add") {
-      clearTimeout(editorTimer);
+      draft.cancelTimer();
       $$(`[data-group="${group}"] textarea`).at(-1).focus();
     }
   }
@@ -1397,12 +1045,12 @@ $("#restoreFile").onchange = async (e) => {
       throw Error("회의첩에서 저장한 JSON 백업을 선택하세요.");
     if (busy || !confirm("백업을 새 회의로 불러올까요? 기존 회의는 유지됩니다."))
       return;
-    if (page === "new" && dirty && !confirm("저장하지 않은 입력을 닫을까요?"))
+    if (page === "new" && newDirty && !confirm("저장하지 않은 입력을 닫을까요?"))
       return;
     // 복원 중 새 편집이 생기면 새 문서로 넘어갈 때 유실될 수 있다.
     busySet(true);
     try {
-      if (current && dirty) await save();
+      if (draft?.dirty) await save();
       const result = await api("import", { doc: backup });
       openRecord(result);
       await refresh();
@@ -1417,7 +1065,7 @@ $("#restoreFile").onchange = async (e) => {
   }
 };
 window.addEventListener("beforeunload", (e) => {
-  if (dirty || busy) {
+  if (newDirty || draft?.dirty || busy) {
     e.preventDefault();
     e.returnValue = "";
   }
