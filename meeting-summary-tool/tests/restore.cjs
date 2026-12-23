@@ -63,6 +63,27 @@ module.exports = async function restore(p, act, doc, title) {
   await p.locator("#summary").fill(doc.summary);
   await act("save");
   await p.getByText("저장됨", { exact: true }).waitFor();
+
+  // 파일을 추가한 뒤 목록을 읽지 못했더라도 복원 재시도를 유도하지 않는다.
+  let imports = 0;
+  const failList = (route) => {
+    const action = route.request().postDataJSON().action;
+    if (action === "import") imports++;
+    if (action === "list" && imports)
+      return route.fulfill({ status: 500, json: { error: "목록 오류" } });
+    return route.continue();
+  };
+  await p.route("**/api", failList);
+  p.once("dialog", (dialog) => dialog.accept());
+  await p.setInputFiles("#restoreFile", file);
+  await p.locator("#alert").filter({ hasText: "복원했습니다." }).waitFor();
+  await p.unroute("**/api", failList);
+  assert.equal(imports, 1);
+  assert.equal(await p.inputValue("#summary"), imported.summary);
+  await act("hideAlert");
+  await act("library");
+  await p.locator(".listcard .open").filter({ hasText: title }).first().click();
+  await p.locator("#summary").waitFor();
 };
 
 module.exports.checkConflict = async (p, act, url, title) => {

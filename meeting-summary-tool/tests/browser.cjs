@@ -230,6 +230,8 @@ async function run() {
       );
       assert(!fs.readFileSync(await file.path(), "utf8").includes("local-review"));
       if (width === 1280)
+        await require("./transfer.cjs")(p, act, JSON.parse(fs.readFileSync(await file.path(), "utf8")));
+      if (width === 1280)
         await require("./restore.cjs")(
           p, act, JSON.parse(fs.readFileSync(await file.path(), "utf8")), "예제 " + width,
         );

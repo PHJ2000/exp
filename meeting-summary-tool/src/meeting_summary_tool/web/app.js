@@ -1,6 +1,7 @@
 import { api } from "./api.js";
 import { $, $$, esc, icon, dateNow, shortDate, stamp, attr, button, blank } from "./ui.js";
-import { listMarkup, isLate, taskForm, taskUpdate, retainEntries, collectionPreview } from "./library.js";
+import { listMarkup, isLate, taskForm, taskUpdate, retainEntries } from "./library.js";
+import { exportFile, exportsDialog, exportLibrary, exportTasks, readBackup, readText, reviewCollection } from "./transfer.js";
 import { Draft } from "./draft.js";
 import { marker, groupNames, createInspection, inspectionMarkup, matchesSource } from "./evidence.js";
 import { recordingTypes, setRecording, updateRecording, attachPlayer, stopPlayback } from "./recording.js";
@@ -36,8 +37,18 @@ const busySet = (on) => {
   $("#rail").inert = on;
   $("#actions").inert = on;
   main.inert = on;
+  $("#modalBody").inert = on && modal.open;
   main.setAttribute("aria-busy", String(on));
 };
+async function exclusive(task) {
+  if (busy) throw Error("진행 중인 작업이 끝날 때까지 기다려 주세요.");
+  busySet(true);
+  try {
+    return await task();
+  } finally {
+    busySet(false);
+  }
+}
 function toast(message) {
   clearTimeout(toastTimer);
   $("#toast").textContent = message;
@@ -97,10 +108,11 @@ function showDialog(title, html, yes = "", cb) {
     e.preventDefault();
     if (!cb) return;
     const submit = e.currentTarget.querySelector("button[type=submit]");
-    if (submit.disabled) return;
+    if (busy || submit.disabled) return;
+    const form = new FormData(e.currentTarget);
     submit.disabled = true;
     try {
-      await cb(new FormData(e.currentTarget));
+      await exclusive(() => cb(form));
       modal.close();
     } catch (err) {
       error(err.message);
@@ -135,7 +147,7 @@ function newPage() {
  <button class="primary" type="submit" id="make">초안 만들기 ${icon("arrow")}</button></div></form></div>`;
   $("#language").value = options.language;
   $("#pick").onchange = (e) =>
-    choose(e.target.files[0]).catch((e) => error(e.message));
+    exclusive(() => choose(e.target.files[0])).catch((e) => error(e.message));
   const drop = $("#drop");
   drop.ondragover = (e) => {
     e.preventDefault();
@@ -145,11 +157,11 @@ function newPage() {
   drop.ondrop = (e) => {
     e.preventDefault();
     drop.classList.remove("over");
-    choose(e.dataTransfer.files[0]).catch((e) => error(e.message));
+    exclusive(() => choose(e.dataTransfer.files[0])).catch((e) => error(e.message));
   };
   $("#create").onsubmit = (e) => {
     e.preventDefault();
-    make().catch((e) => error(e.message));
+    exclusive(make).catch((e) => error(e.message));
   };
   $("#create").oninput = (e) => {
     if (e.target.id !== "pick") newDirty = true;
@@ -177,9 +189,7 @@ async function choose(file) {
     throw Error("비어 있거나 너무 큰 파일입니다.");
   const body = audio
     ? ""
-    : new TextDecoder("utf-8", { fatal: true }).decode(
-        await file.arrayBuffer(),
-      );
+    : await readText(file);
   if (ext === "json" && JSON.parse(body)?.schema === "meeting-book/1")
     throw Error("회의첩 JSON은 백업 불러오기로 여세요.");
   if (!$("#body")) return;
@@ -203,7 +213,6 @@ async function choose(file) {
   $("#make").disabled = audio && !options.audio;
 }
 async function make() {
-  if (busy) return;
   const meta = Object.fromEntries(new FormData($("#create")));
   const audio = sourceFile?.audio;
   const fields = audio
@@ -217,7 +226,6 @@ async function make() {
   p.textContent = audio
     ? "음성 전사 중입니다. 첫 모델 준비와 긴 녹음 처리에는 시간이 걸립니다."
     : "발언에서 결정 사항과 할 일을 추리는 중입니다.";
-  busySet(true);
   try {
     const saved = await api("create", fields, audio ? sourceFile.file : null);
     newDirty = false;
@@ -228,8 +236,6 @@ async function make() {
   } catch (e) {
     p.textContent = "입력을 그대로 두었습니다. 확인 후 다시 시도하세요.";
     throw e;
-  } finally {
-    busySet(false);
   }
 }
 let visibleTasks = [];
@@ -270,27 +276,20 @@ async function saveTask(record, index, changes) {
 
 async function changeTask(input) {
   const index = Number(input.dataset.task);
-  busySet(true);
   try {
-    const latest = await readTask(input.dataset.id, index);
-    await saveTask(latest, index, { done: input.checked });
+    await exclusive(async () => {
+      const latest = await readTask(input.dataset.id, index);
+      await saveTask(latest, index, { done: input.checked });
+    });
     toast(input.checked ? "할 일을 완료했습니다." : "미완료로 되돌렸습니다.");
   } catch (e) {
     input.checked = !input.checked;
     error(e.message);
-  } finally {
-    busySet(false);
   }
 }
 
 async function editTask(id, index) {
-  let latest;
-  busySet(true);
-  try {
-    latest = await readTask(id, index);
-  } finally {
-    busySet(false);
-  }
+  const latest = await exclusive(() => readTask(id, index));
   showDialog("할 일 확인", taskForm(latest.doc, index), "저장", async (form) => {
     const compact = (name) => form.get(name).trim().replace(/\s+/g, " ");
     const changes = {
@@ -300,7 +299,6 @@ async function editTask(id, index) {
       done: form.has("done"),
     };
     if (!changes.text) throw Error("할 일 내용을 입력하세요.");
-    busySet(true);
     try {
       await saveTask(latest, index, changes);
       toast("할 일을 저장했습니다.");
@@ -308,8 +306,6 @@ async function editTask(id, index) {
       if (e.code === 409 || e.code === 404)
         throw Error("다른 창에서 바뀐 회의입니다. 수정 내용을 복사하고 닫은 뒤 목록을 새로 고치세요.");
       throw e;
-    } finally {
-      busySet(false);
     }
   });
   const due = $("#dialogForm input[name=due]");
@@ -323,17 +319,6 @@ function syncEmptyDate(due) {
   if (!due.value && due.matches(":invalid") && due.validity.valid) due.value = "";
 }
 
-function exportTasks() {
-  const rows = visibleTasks;
-  if (rows.length > 2000) throw Error("검색과 상태로 내보낼 할 일을 2,000개 이하로 좁혀 주세요.");
-  showDialog("할 일 CSV 저장",
-    `<p>현재 목록의 할 일 ${rows.length}개를 기한 순으로 저장합니다. 할 일 전체 문장, 담당자, 기한, 완료 여부, 회의 제목과 날짜, 검토 상태가 들어갑니다.</p>
-    <p class="sub">평문 파일입니다. 원문 발언과 메모는 제외됩니다. 전달 전 개인정보를 확인하세요.</p>`,
-    "CSV 저장", async () => {
-      const result = await api("task_csv", { rows });
-      download(result.file, ".csv", "text/csv;charset=utf-8", "후속 작업", dateNow());
-    });
-}
 function openRecord(record, recordingFile = null) {
   draft?.close();
   setRecording(recordingFile);
@@ -380,7 +365,6 @@ async function save() {
 }
 
 async function leave() {
-  if (busy) return false;
   if (
     page === "new" &&
     newDirty &&
@@ -400,9 +384,8 @@ async function leave() {
 }
 async function go(where, id) {
   if (page === "new" && where === "new" && !newDirty) return;
-  if (!(await leave())) return;
-  busySet(true);
-  try {
+  await exclusive(async () => {
+    if (!(await leave())) return;
     if (where === "open") {
       openRecord(await api("read", { id }));
       return;
@@ -418,9 +401,7 @@ async function go(where, id) {
     sidebar();
     if (where === "new") newPage();
     else library();
-  } finally {
-    busySet(false);
-  }
+  });
 }
 function entryMarker(entry) {
   if (!entry.source) return "";
@@ -696,7 +677,10 @@ function snapshot() {
 }
 modal.addEventListener("cancel", (e) => { if (busy) e.preventDefault(); });
 modal.addEventListener("close", () => {
-  if (!modal.open) stopPlayback();
+  if (!modal.open) {
+    stopPlayback();
+    $("#modalBody").replaceChildren();
+  }
 });
 window.addEventListener("pagehide", () => {
   setRecording(null);
@@ -789,53 +773,6 @@ function metadata() {
     },
   );
 }
-function download(content, ext, mime, name = doc().title, day = doc().date) {
-  const title = name.replace(/[\\/:*?"<>|]/g, "-")
-    .slice(0, 52);
-  const a = document.createElement("a");
-  a.download = day + "-" + title + ext;
-  a.href = URL.createObjectURL(new Blob([content], { type: mime }));
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-}
-function exportsDialog() {
-  const option = (action, title, hint) =>
-    `<button class="option" type="button" data-do="${action}">${title}<span>${hint}</span></button>`;
-  showDialog(
-    "내보내기",
-    option(
-      "brief",
-      "공유용 Markdown",
-      "요약, 참석자, 메모, 결정 사항과 할 일만 저장",
-    ) +
-      option("full", "전체 Markdown", "전체 발언과 근거 링크 포함") +
-      option(
-        "backup",
-        "JSON 백업",
-        "다시 편집 가능한 회의 한 건과 모든 발언 포함",
-      ) +
-      "<p class='sub'>모두 평문 파일입니다. 전달하기 전에 참석자와 메모 등 개인정보를 확인하세요.</p>",
-  );
-}
-async function exportFile(mode) {
-  if (mode === "backup") {
-    download(
-      JSON.stringify(doc(), null, 2) + "\n",
-      ".json",
-      "application/json",
-    );
-  } else {
-    const { file } = await api("markdown", {
-      doc: doc(),
-      full: mode === "full",
-    });
-    download(file, mode === "full" ? "-전체.md" : ".md", "text/markdown");
-  }
-  modal.close();
-  toast("파일을 내보냈습니다.");
-}
 function showHelp() {
   showDialog(
     "회의첩 사용 방법",
@@ -854,13 +791,10 @@ async function move(action, id) {
     !confirm("보관한 회의를 영구 삭제할까요? 이 작업은 되돌릴 수 없습니다.")
   )
     return;
-  if (draft?.dirty) await save();
-  busySet(true);
-  try {
+  await exclusive(async () => {
+    await save();
     await api(action, { id: ref.id, rev: ref.rev });
-  } finally {
-    busySet(false);
-  }
+  });
   draft?.close();
   draft = null;
   current = null;
@@ -873,7 +807,7 @@ async function move(action, id) {
         : "archived",
     ref.id,
   );
-  if (action === "restore") await refresh();
+  if (action === "restore") await exclusive(refresh);
   toast(
     action === "archive"
       ? "보관함으로 옮겼습니다."
@@ -915,19 +849,10 @@ async function click(el) {
     return;
   }
   if (action === "editTask") return editTask(id, i);
-  if (action === "exportLibrary") {
-    showDialog("저장된 회의 전체 백업",
-      `<p>검색 조건과 관계없이 보관함까지 한 파일에 저장합니다. 원문과 메모, 참석자, 할 일이 포함된 평문입니다. 연결한 녹음은 제외됩니다.</p>
-       <p class="sub">회의 1,000건, 64 MiB까지 지원합니다. 내려받은 JSONL 파일은 백업 불러오기에서 확인하세요.</p>`,
-      "전체 백업 저장", () => duringTransfer(async () => {
-        const file = await api("export_library");
-        download(file, ".jsonl", "application/x-ndjson", "회의첩 전체", dateNow());
-      }));
-    return;
-  }
-  if (action === "exportTasks") return exportTasks();
+  if (action === "exportLibrary") return exportLibrary(showDialog);
+  if (action === "exportTasks") return exportTasks(visibleTasks, showDialog);
   if (action === "refresh") {
-    await refresh();
+    await exclusive(refresh);
     drawList();
     return;
   }
@@ -959,11 +884,13 @@ async function click(el) {
   }
   if (!current) return;
   if (action === "export") {
-    exportsDialog();
+    exportsDialog(showDialog);
     return;
   }
   if (["brief", "full", "backup"].includes(action)) {
-    await exportFile(action);
+    await exclusive(() => exportFile(action, doc()));
+    modal.close();
+    toast("파일을 내보냈습니다.");
     return;
   }
   if (action === "prev" || action === "next") {
@@ -1045,7 +972,6 @@ async function click(el) {
       ${keep("decisions", "결정") }${keep("tasks", "할 일")}
       <p class="sub">체크를 해제하거나 비어 있는 목록은 새 결과로 교체합니다. 유지한 목록에는 근거 대조에서 누락 후보를 추가할 수 있어요.</p>`,
       "다시 정리", async (form) => {
-        busySet(true);
         try {
           await save();
           saveLabel("다시 정리 중…");
@@ -1057,8 +983,6 @@ async function click(el) {
         } catch (e) {
           if (!draft.dirty) saveLabel("저장됨");
           throw e;
-        } finally {
-          busySet(false);
         }
       });
     return;
@@ -1118,71 +1042,37 @@ main.addEventListener("input", (e) => {
 main.addEventListener("change", (e) => {
   if (e.target.matches("[data-task]")) changeTask(e.target);
 });
-async function duringTransfer(task) {
-  busySet(true);
+async function afterRestore(message) {
   try {
-    return await task();
-  } finally {
-    busySet(false);
+    await refresh();
+    if (["library", "archived", "tasks"].includes(page)) drawList();
+    toast(message);
+  } catch {
+    // 추가는 끝났으므로 목록 조회가 실패해도 같은 파일을 다시 넣지 않는다.
+    modal.close();
+    error("복원했습니다. 회의 목록은 새로 고침 후 확인하세요.");
   }
 }
 
-async function reviewCollection(file) {
-  if (file.size > 64 * 1024 ** 2)
-    throw Error("64 MiB 이내의 전체 백업 파일을 선택하세요.");
-  const { rows, review } = await duringTransfer(() => api("collection", {}, file));
-  const { count, html } = collectionPreview(rows);
-  showDialog("전체 백업 확인", html, count ? count + "건 추가" : "", () =>
-    duringTransfer(async () => {
-      await api("collection", { review }, file);
-      try {
-        await refresh();
-        if (["library", "archived", "tasks"].includes(page)) drawList();
-        toast("회의 " + count + "건을 추가했습니다.");
-      } catch {
-        modal.close();
-        error("복원했습니다. 회의 목록은 새로 고침 후 확인하세요.");
-      }
-    }));
-  modal.addEventListener("close", () => {
-    if (!modal.open) $("#modalBody").replaceChildren();
-  }, { once: true });
+async function restore(file) {
+  if (/\.jsonl$/i.test(file.name))
+    return reviewCollection(file, showDialog, afterRestore);
+  const backup = await readBackup(file);
+  if (!confirm("백업을 새 회의로 불러올까요? 기존 회의는 유지됩니다.")) return;
+  if (page === "new" && newDirty && !confirm("저장하지 않은 입력을 닫을까요?"))
+    return;
+  await save();
+  const result = await api("import", { doc: backup });
+  sourceFile = null;
+  openRecord(result);
+  await afterRestore("새 회의로 복원했습니다.");
 }
 
-$("#restoreFile").onchange = async (e) => {
+$("#restoreFile").onchange = (e) => {
   const file = e.target.files[0];
-  if (!file || busy) return;
   e.target.value = "";
-  try {
-    if (/\.jsonl$/i.test(file.name)) {
-      await reviewCollection(file);
-      return;
-    }
-    if (file.size > 12 * 1024 ** 2)
-      throw Error("12 MiB 이내의 백업 파일을 선택하세요.");
-    const backup = JSON.parse(await file.text());
-    if (backup?.schema !== "meeting-book/1")
-      throw Error("회의첩에서 저장한 JSON 백업을 선택하세요.");
-    if (busy || !confirm("백업을 새 회의로 불러올까요? 기존 회의는 유지됩니다."))
-      return;
-    if (page === "new" && newDirty && !confirm("저장하지 않은 입력을 닫을까요?"))
-      return;
-    // 복원 중 새 편집이 생기면 새 문서로 넘어갈 때 유실될 수 있다.
-    busySet(true);
-    try {
-      if (draft?.dirty) await save();
-      const result = await api("import", { doc: backup });
-      openRecord(result);
-      await refresh();
-      toast("새 회의로 복원했습니다.");
-    } finally {
-      busySet(false);
-    }
-  } catch (e) {
-    error(
-      e instanceof SyntaxError ? "JSON 백업 파일을 확인하세요." : e.message,
-    );
-  }
+  if (!file || busy) return;
+  exclusive(() => restore(file)).catch((e) => error(e.message));
 };
 window.addEventListener("beforeunload", (e) => {
   if (newDirty || draft?.dirty || busy) {
@@ -1199,19 +1089,17 @@ window.addEventListener("keydown", (e) => {
     !modal.open
   ) {
     e.preventDefault();
+    if (busy || e.isComposing) return;
     save()
       .then(() => toast("저장했습니다."))
       .catch((e) => error(e.message));
   }
 });
 async function init() {
-  busySet(true);
   try {
-    await refresh();
-    busySet(false);
+    await exclusive(refresh);
     await go(items.some((m) => !m.archived) ? "library" : "new");
   } catch (e) {
-    busySet(false);
     main.innerHTML = blank("앱 연결을 확인하세요", esc(e.message));
     $("#rail").inert = true;
   }

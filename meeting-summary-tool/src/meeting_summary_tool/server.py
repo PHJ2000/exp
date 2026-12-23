@@ -29,6 +29,7 @@ from .stt.transcribe import TranscriptionError, transcribe_audio
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
+    "/transfer.js": ("transfer.js", "text/javascript"),
     "/library.js": ("library.js", "text/javascript"),
     "/ui.js": ("ui.js", "text/javascript"),
     "/api.js": ("api.js", "text/javascript"),
