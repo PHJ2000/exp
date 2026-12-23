@@ -52,7 +52,9 @@ class TranscriptDocument:
     def has_content(self) -> bool:
         """Return whether the transcript contains usable text."""
 
-        return bool(self.full_text.strip() or self.segments)
+        if self.segments:
+            return any(segment.text.strip() for segment in self.segments)
+        return bool(self.full_text.strip())
 
     def iter_lines(self) -> list[str]:
         """Render transcript content into line-oriented text."""
@@ -69,10 +71,13 @@ class TranscriptDocument:
             ]
         return []
 
-    def render_text(self) -> str:
-        """Render transcript content as a single text block."""
+    def render_text(self, *, numbered: bool = False) -> str:
+        """원문을 표시하거나 요약 요청에 사용할 줄 번호를 붙인다."""
 
-        return "\n".join(self.iter_lines())
+        lines = self.iter_lines()
+        if numbered:
+            return "\n".join(f"[{n}] {line}" for n, line in enumerate(lines, 1))
+        return "\n".join(lines)
 
 
 @dataclass(slots=True)

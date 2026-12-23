@@ -8,6 +8,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from meeting_summary_tool.io.audio_loader import resolve_audio_path
 from meeting_summary_tool.models import AudioInput
 from meeting_summary_tool.pipeline import (
     PipelineExecutionError,
@@ -88,7 +89,7 @@ def parse_attendees(raw_attendees: str | None) -> list[str]:
 def build_audio_input_from_args(args: argparse.Namespace) -> AudioInput:
     """Convert CLI arguments into the shared audio input model."""
 
-    audio_path = Path(args.input).expanduser().resolve()
+    audio_path = resolve_audio_path(args.input)
     if not audio_path.exists():
         raise FileNotFoundError(f"입력 파일을 찾을 수 없습니다: {audio_path}")
     if not audio_path.is_file():

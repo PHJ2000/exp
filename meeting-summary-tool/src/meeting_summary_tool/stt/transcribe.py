@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
+from ..io.audio_loader import resolve_audio_path
 from ..io.imports import AUDIO_TYPES
 from ..models import TranscriptDocument, TranscriptSegment
 
@@ -106,7 +107,7 @@ def transcribe_audio(
     vad_filter=True,
     offline=False,
 ) -> TranscriptDocument:
-    path = Path(audio_path).expanduser().resolve()
+    path = resolve_audio_path(audio_path)
     if not path.is_file():
         raise FileNotFoundError("녹음 파일을 찾을 수 없습니다.")
     if not path.stat().st_size or path.suffix.lower() not in AUDIO_TYPES:

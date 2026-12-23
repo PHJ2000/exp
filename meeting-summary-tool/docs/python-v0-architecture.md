@@ -73,8 +73,6 @@ meeting-summary-tool/
         transcribe.py
       summarize/
         backend.py
-      diarization/
-        diarize.py
   tests/
     test_pipeline.py
 ```
@@ -89,7 +87,7 @@ meeting-summary-tool/
 - `src/meeting_summary_tool/io/`: 파일 읽기와 Markdown 쓰기
 - `src/meeting_summary_tool/stt/`: STT 호출 어댑터
 - `src/meeting_summary_tool/summarize/`: 요약 백엔드 어댑터
-- `src/meeting_summary_tool/diarization/`: 선택적 화자 분리
+- 화자 분리는 향후 검토 항목이며 현재는 입력에 포함된 화자 정보를 사용합니다.
 - `tests/`: 핵심 파이프라인과 출력 포맷 검증
 
 ## 설정과 로컬 경로 원칙
