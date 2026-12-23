@@ -16,10 +16,10 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import unquote
 
-from .io.imports import AUDIO_TYPES, import_text
-from .io.output_writer import markdown
-from .models import AudioInput
 from .evidence import find_missing, inspect_record
+from .io.imports import AUDIO_TYPES, import_text
+from .io.output_writer import markdown, task_csv
+from .models import AudioInput
 from .records import clean_record, date_value, extract, regenerate, text
 from .store import Conflict, Library, Missing
 from .stt.transcribe import TranscriptionError, transcribe_audio
@@ -81,6 +81,8 @@ class Book(ThreadingHTTPServer):
                 "audio": bool(importlib.util.find_spec("faster_whisper")),
                 "language": self.language,
             }
+        if task == "task_csv":
+            return {"file": task_csv(self.library.selected_tasks(params.get("rows")))}
         if task == "create":
             meta = parse_metadata(params)
             name = text(params.get("filename", "input.txt"), 255)

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 import html
+import io
 import json
 import os
 import re
@@ -10,8 +12,8 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-from ..evidence import inspect_record
 from ..config import resolve_default_output_dir
+from ..evidence import inspect_record
 from ..models import AudioInput, PipelineResult, SummaryDocument, TranscriptDocument
 from ..records import clean_record, date_value, make_record
 
@@ -31,6 +33,20 @@ def resolve_output_path(audio_input: AudioInput):
     return (
         audio_input.output_dir or resolve_default_output_dir()
     ) / build_output_filename(audio_input)
+
+
+def task_csv(rows):
+    """할 일과 회의 식별에 필요한 값만 내보낸다. 수식으로 읽힐 수 있는 셀을 막는다."""
+    def cell(value):
+        if re.match(r"^[\s\ufeff\u200b]*[=+@＝＋＠－-]", value):
+            return "'" + value
+        return value
+
+    out = io.StringIO(newline="")
+    writer = csv.writer(out, quoting=csv.QUOTE_ALL)
+    writer.writerow(["상태", "기한", "담당자", "할 일", "회의 날짜", "회의 제목", "회의 검토"])
+    writer.writerows([cell(value) for value in row] for row in rows)
+    return "\ufeff" + out.getvalue()
 
 
 def _escape(value):

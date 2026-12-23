@@ -109,3 +109,10 @@ export function inspectionMarkup(inspection, current) {
    <div class="tools">${offset ? button("earlierEvidence", "이전 20건", "", "small") : ""}
     ${offset + limit < subset.length ? button("laterEvidence", "다음 20건", "", "small") : ""}</div>`;
 }
+
+export function matchesSource(source, text) {
+  const clean = (text) => text.trim().replace(/\s+/g, " ");
+  return source
+    .split(/(?<=[.?!。？！])\s+|\n+/)
+    .some((part) => clean(part) === clean(text));
+}

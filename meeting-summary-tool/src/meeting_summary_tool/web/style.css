@@ -1188,3 +1188,46 @@ dialog .fields {
 .listen audio[hidden] {
   display: none;
 }
+
+.resultbar, .task-actions, .task-done {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.resultbar {
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.resultbar #results { margin: 0; }
+.follow-fields {
+  overflow-wrap: anywhere;
+  gap: 14px;
+}
+.follow-fields p { margin: 0; }
+.follow-fields label { min-width: 0; }
+.source-quote {
+  background: #f2f6f2;
+  padding: 12px;
+  font-size: 14px;
+  border-radius: 10px;
+  max-height: 10rem;
+  overflow: auto;
+}
+.source-quote summary { cursor: pointer; color: var(--sub); }
+.source-quote p { margin-top: 8px; white-space: pre-wrap; }
+@media (max-width: 680px) {
+  .task-actions { width: 100%; justify-content: flex-end; }
+  .task-actions button { margin-left: 0; }
+  .follow-fields { grid-template-columns: minmax(0, 1fr); }
+}
+.task-date {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+@media (max-width: 380px) {
+  .task-date { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .task-date button { justify-self: end; }
+}

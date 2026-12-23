@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import sqlite3
 from contextlib import closing, contextmanager
@@ -78,6 +79,51 @@ class Library:
                 "updated": row["updated"],
                 "doc": json.loads(row["data"]),
             }
+
+    def selected_tasks(self, refs):
+        """목록과 같은 버전의 할 일을 한 번의 읽기 트랜잭션으로 가져온다."""
+        if not isinstance(refs, list) or not 1 <= len(refs) <= 2000:
+            raise ValueError("내보낼 할 일을 1~2,000개로 좁혀 주세요.")
+        grouped = {}
+        for pos, ref in enumerate(refs):
+            if not isinstance(ref, dict) or not ref:
+                raise ValueError("할 일 목록을 확인하세요.")
+            uid, rev, index = (ref.get(k) for k in ("id", "rev", "index"))
+            if not (
+                isinstance(uid, str)
+                and re.fullmatch("[a-f0-9]{32}", uid)
+                and type(rev) is int and 1 <= rev < 2**63
+                and type(index) is int and 0 <= index < 500
+            ):
+                raise ValueError("할 일의 회의 번호와 위치를 확인하세요.")
+            entries = grouped.setdefault(uid, {})
+            if index in entries:
+                raise ValueError("목록에 같은 할 일이 두 번 들어 있습니다.")
+            entries[index] = (pos, rev)
+
+        # 목록용 미리보기는 250자로 잘린다. 회의마다 한 번만 원문을 읽고
+        # 선택된 값만 보관한 뒤 화면에 표시된 순서대로 돌려준다.
+        selected = [None] * len(refs)
+        with self.session() as db:
+            db.execute("BEGIN")
+            for uid, entries in grouped.items():
+                row = db.execute(
+                    "SELECT rev,data FROM records WHERE id=? AND archived=0", (uid,)
+                ).fetchone()
+                if not row or any(row["rev"] != rev for _, rev in entries.values()):
+                    raise Conflict("회의가 변경되었습니다. 새로 고침 후 다시 내보내세요.")
+                doc = json.loads(row["data"])
+                for index, (pos, _) in entries.items():
+                    if index >= len(doc["tasks"]):
+                        raise ValueError("목록에 없는 할 일입니다.")
+                    task = doc["tasks"][index]
+                    selected[pos] = (
+                        "완료" if task["done"] else "미완료",
+                        task["due"], task["owner"], task["text"],
+                        doc["date"], doc["title"],
+                        "검토 완료" if doc["reviewed"] else "검토 전",
+                    )
+        return selected
 
     def create(self, doc):
         uid = secrets.token_hex(16)

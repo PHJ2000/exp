@@ -1,8 +1,8 @@
 import { api } from "./api.js";
 import { $, $$, esc, icon, dateNow, shortDate, stamp, attr, button, blank } from "./ui.js";
-import { listMarkup, isLate } from "./library.js";
+import { listMarkup, isLate, taskForm, taskUpdate, retainEntries } from "./library.js";
 import { Draft } from "./draft.js";
-import { marker, groupNames, createInspection, inspectionMarkup } from "./evidence.js";
+import { marker, groupNames, createInspection, inspectionMarkup, matchesSource } from "./evidence.js";
 import { recordingTypes, setRecording, updateRecording, attachPlayer, stopPlayback } from "./recording.js";
 
 const main = $("#main"),
@@ -232,15 +232,16 @@ async function make() {
     busySet(false);
   }
 }
+let visibleTasks = [];
 function library() {
   const archive = page === "archived",
     task = page === "tasks";
   const title = task ? "모든 할 일" : archive ? "보관함" : "회의록";
   heading(title, button("refresh", "새로 고침", "replay", "text"));
-  main.innerHTML = `<div class="sheet"><div class="headline"><div><h1>${title}</h1><p>${task ? "여러 회의의 후속 작업을 기한 순으로 확인하세요." : archive ? "보관한 회의를 복원하거나 영구 삭제할 수 있습니다." : "제목, 참석자와 할 일로 회의록을 찾으세요."}</p></div></div>
+  main.innerHTML = `<div class="sheet"><div class="headline"><div><h1>${title}</h1><p>${task ? "기한 순으로 정리했어요. 확인·수정에서 연결된 발언과 할 일 전체를 볼 수 있습니다." : archive ? "보관한 회의를 복원하거나 영구 삭제할 수 있습니다." : "제목, 참석자와 할 일로 회의록을 찾으세요."}</p></div></div>
  <div class="filters"><input type="search" aria-label="검색" id="search" placeholder="${task ? "할 일이나 담당자 검색" : "회의 제목, 참석자, 할 일 검색"}">
- <select id="filter" aria-label="상태 선택">${task ? '<option value="open">미완료</option><option value="late">기한 지남</option><option value="done">완료</option><option value="">전체</option>' : '<option value="">전체 상태</option><option value="draft">검토 전</option><option value="reviewed">검토 완료</option>'}</select></div>
- <p id="results" aria-live="polite"></p><div id="list" class="list"></div></div>`;
+ <select id="filter" aria-label="상태 선택">${task ? '<option value="open">미완료</option><option value="late">기한 지남</option><option value="today">오늘 기한</option><option value="incomplete">정보 미정</option><option value="unassigned">담당 미정</option><option value="undated">기한 미정</option><option value="done">완료</option><option value="">전체</option>' : '<option value="">전체 상태</option><option value="draft">검토 전</option><option value="reviewed">검토 완료</option>'}</select></div>
+ <div class="resultbar"><p id="results" aria-live="polite"></p>${task ? button("exportTasks", "조회 결과 CSV", "down", "small") : ""}</div><div id="list" class="list"></div></div>`;
   $("#filter").onchange = drawList;
   $("#search").oninput = drawList;
   drawList();
@@ -249,27 +250,89 @@ function drawList() {
   const result = listMarkup(items, page, $("#search").value, $("#filter").value);
   $("#results").textContent = result.count;
   $("#list").innerHTML = result.html;
+  visibleTasks = result.selection;
+  if (page === "tasks") $('[data-do="exportTasks"]').disabled = !visibleTasks.length;
 }
+async function readTask(id, index) {
+  const ref = items.find((r) => r.id === id);
+  const latest = await api("read", { id });
+  if (!ref || latest.rev !== ref.rev || latest.archived || !latest.doc.tasks[index])
+    throw Error("다른 창의 수정 사항이 있습니다. 새로 고침 후 다시 선택하세요.");
+  return latest;
+}
+
+async function saveTask(record, index, changes) {
+  const doc = taskUpdate(record.doc, index, changes);
+  const { rev } = await api("save", { ...record, doc });
+  updateOverview({ ...record, rev, doc });
+  if (page === "tasks") drawList();
+}
+
 async function changeTask(input) {
-  const ref = items.find((r) => r.id === input.dataset.id);
-  input.disabled = true;
+  const index = Number(input.dataset.task);
+  busySet(true);
   try {
-    const latest = await api("read", { id: ref.id });
-    if (latest.rev !== ref.rev)
-      throw Error(
-        "다른 창의 수정 사항이 있습니다. 새로 고침 후 다시 선택하세요.",
-      );
-    latest.doc.tasks[+input.dataset.task].done = input.checked;
-    await api("save", latest);
-    await refresh();
-    if (page === "tasks") drawList();
+    const latest = await readTask(input.dataset.id, index);
+    await saveTask(latest, index, { done: input.checked });
     toast(input.checked ? "할 일을 완료했습니다." : "미완료로 되돌렸습니다.");
   } catch (e) {
     input.checked = !input.checked;
     error(e.message);
   } finally {
-    input.disabled = false;
+    busySet(false);
   }
+}
+
+async function editTask(id, index) {
+  let latest;
+  busySet(true);
+  try {
+    latest = await readTask(id, index);
+  } finally {
+    busySet(false);
+  }
+  showDialog("할 일 확인", taskForm(latest.doc, index), "저장", async (form) => {
+    const compact = (name) => form.get(name).trim().replace(/\s+/g, " ");
+    const changes = {
+      text: compact("text"),
+      owner: compact("owner"),
+      due: form.get("due"),
+      done: form.has("done"),
+    };
+    if (!changes.text) throw Error("할 일 내용을 입력하세요.");
+    busySet(true);
+    try {
+      await saveTask(latest, index, changes);
+      toast("할 일을 저장했습니다.");
+    } catch (e) {
+      if (e.code === 409 || e.code === 404)
+        throw Error("다른 창에서 바뀐 회의입니다. 수정 내용을 복사하고 닫은 뒤 목록을 새로 고치세요.");
+      throw e;
+    } finally {
+      busySet(false);
+    }
+  });
+  const due = $("#dialogForm input[name=due]");
+  due.oninput = () => syncEmptyDate(due);
+  due.oninvalid = () =>
+    error("기한을 모두 입력하거나 기한 지우기를 누르세요.");
+}
+
+// 일부 WebKit에서 날짜를 지운 직후 빈 칸에 이전 편집기의 유효성 상태가 남는다.
+function syncEmptyDate(due) {
+  if (!due.value && due.matches(":invalid") && due.validity.valid) due.value = "";
+}
+
+function exportTasks() {
+  const rows = visibleTasks;
+  if (rows.length > 2000) throw Error("검색과 상태로 내보낼 할 일을 2,000개 이하로 좁혀 주세요.");
+  showDialog("할 일 CSV 저장",
+    `<p>현재 목록의 할 일 ${rows.length}개를 기한 순으로 저장합니다. 할 일 전체 문장, 담당자, 기한, 완료 여부, 회의 제목과 날짜, 검토 상태가 들어갑니다.</p>
+    <p class="sub">평문 파일입니다. 원문 발언과 메모는 제외됩니다. 전달 전 개인정보를 확인하세요.</p>`,
+    "CSV 저장", async () => {
+      const result = await api("task_csv", { rows });
+      download(result.file, ".csv", "text/csv;charset=utf-8", "후속 작업", dateNow());
+    });
 }
 function openRecord(record, recordingFile = null) {
   draft?.close();
@@ -301,7 +364,7 @@ function updateOverview(record) {
   if (!found) return;
   const { title, date, attendees, tasks, reviewed } = record.doc;
   Object.assign(found, {
-    title, date, attendees, tasks: structuredClone(tasks), reviewed, rev: record.rev,
+    title, date, attendees, tasks: tasks.map((task) => ({ ...task, text: Array.from(task.text).slice(0, 250).join("") })), reviewed, rev: record.rev,
   });
   sidebar();
 }
@@ -362,11 +425,7 @@ async function go(where, id) {
 function entryMarker(entry) {
   if (!entry.source) return "";
   const source = doc().segments[entry.source - 1].text;
-  const clean = (text) => text.trim().replace(/\s+/g, " ");
-  const attached = source
-    .split(/(?<=[.?!。？！])\s+|\n+/)
-    .some((part) => clean(part) === clean(entry.text));
-  return attached
+  return matchesSource(source, entry.text)
     ? marker(entry.source)
     : '<span class="late">근거 재확인</span>';
 }
@@ -635,6 +694,7 @@ function focusSource(i) {
 function snapshot() {
   undo = structuredClone(doc());
 }
+modal.addEventListener("cancel", (e) => { if (busy) e.preventDefault(); });
 modal.addEventListener("close", () => {
   if (!modal.open) stopPlayback();
 });
@@ -729,12 +789,11 @@ function metadata() {
     },
   );
 }
-function download(content, ext, mime) {
-  const title = doc()
-    .title.replace(/[\\/:*?"<>|]/g, "-")
+function download(content, ext, mime, name = doc().title, day = doc().date) {
+  const title = name.replace(/[\\/:*?"<>|]/g, "-")
     .slice(0, 52);
   const a = document.createElement("a");
-  a.download = doc().date + "-" + title + ext;
+  a.download = day + "-" + title + ext;
   a.href = URL.createObjectURL(new Blob([content], { type: mime }));
   document.body.append(a);
   a.click();
@@ -847,6 +906,16 @@ async function click(el) {
     await go(action, id);
     return;
   }
+  if (action === "clearDue") {
+    const due = el.form.elements.namedItem("due");
+    $("#dialogError").textContent = "";
+    due.value = "";
+    syncEmptyDate(due);
+    due.focus();
+    return;
+  }
+  if (action === "editTask") return editTask(id, i);
+  if (action === "exportTasks") return exportTasks();
   if (action === "refresh") {
     await refresh();
     drawList();
@@ -959,24 +1028,29 @@ async function click(el) {
     return;
   }
   if (action === "regenerate") {
-    if (
-      !confirm(
-        "발언 원문에서 초안을 다시 만들까요? 수정한 요약, 결정, 담당자, 완료 상태와 기한이 새 결과로 교체됩니다.",
-      )
-    )
-      return;
-    busySet(true);
-    saveLabel("다시 정리 중…");
-    try {
-      await save();
-      const update = await api("regenerate", { doc: doc() });
-      snapshot();
-      current.doc = update.doc;
-      changed();
-      editor(true);
-    } finally {
-      busySet(false);
-    }
+    const keep = (key, name) => doc()[key].length ?
+      `<label class="task-done"><input type="checkbox" name="${key}" checked> 현재 ${name} ${doc()[key].length}개 유지</label>` : "";
+    showDialog("원문으로 다시 정리",
+      `<p>발언으로 요약을 새로 만듭니다. 선택한 목록은 직접 고친 내용과 완료 상태까지 그대로 둡니다.</p>
+      ${keep("decisions", "결정") }${keep("tasks", "할 일")}
+      <p class="sub">체크를 해제하거나 비어 있는 목록은 새 결과로 교체합니다. 유지한 목록에는 근거 대조에서 누락 후보를 추가할 수 있어요.</p>`,
+      "다시 정리", async (form) => {
+        busySet(true);
+        try {
+          await save();
+          saveLabel("다시 정리 중…");
+          const update = await api("regenerate", { doc: doc() });
+          snapshot();
+          current.doc = retainEntries(doc(), update.doc, form);
+          changed();
+          editor(true);
+        } catch (e) {
+          if (!draft.dirty) saveLabel("저장됨");
+          throw e;
+        } finally {
+          busySet(false);
+        }
+      });
     return;
   }
   if (action === "add" || action === "remove") {

@@ -209,6 +209,7 @@ async function run() {
       await act("tasks");
       await p.locator("#search").fill("서연");
       assert.ok(await p.locator("[data-task]").count());
+      await require("./followup.cjs")(p, act, width, url, engine);
       await act("library");
       await p
         .locator(".listcard .open")
@@ -216,6 +217,7 @@ async function run() {
         .first()
         .click();
       assert(!((await p.locator("#recordingState").textContent()).includes("local-review")));
+      await require("./followup.cjs").regenerate(p, act);
       await p.setInputFiles("#recordingFile", wav(24));
       await act("export");
       const [file] = await Promise.all([

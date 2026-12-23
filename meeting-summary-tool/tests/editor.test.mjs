@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listMarkup } from "../src/meeting_summary_tool/web/library.js";
+import {
+  listMarkup,
+  taskForm,
+  taskUpdate,
+  retainEntries,
+} from "../src/meeting_summary_tool/web/library.js";
 import { Draft } from "../src/meeting_summary_tool/web/draft.js";
 import {
   createInspection,
@@ -180,4 +185,75 @@ test("기한순으로 정렬한 체크박스는 원본 색인을 유지하고 �
   );
   assert.equal(listMarkup(items, "archived", "민정", "").count, "회의 1건");
   assert.equal(tasks[0].text, "다음");
+});
+
+test("미정 필터는 미완료인 것만 골라 회의 번호와 버전, 원래 위치를 순서대로 보관한다", () => {
+  const tasks = [
+    { text: "나중", done: false, owner: "수연", due: "2026-06-09" },
+    { text: "오늘", done: false, owner: "", due: "2026-05-09" },
+    { text: "제외", done: true, owner: "", due: "" },
+    { text: "미정", done: false, owner: "수연", due: "" },
+  ];
+  const record = {
+    id: "meeting1",
+    rev: 4,
+    date: "2026-05-07",
+    title: "정리",
+    tasks,
+    archived: false,
+  };
+  const visible = (type, q = "") =>
+    listMarkup([record], "tasks", q, type, "2026-05-09").selection;
+  const at = (index) => ({ id: record.id, rev: 4, index });
+  assert.deepEqual(visible("incomplete"), [at(1), at(3)]);
+  assert.deepEqual(visible("unassigned"), [at(1)]);
+  assert.deepEqual(visible("today"), [at(1)]);
+  assert.deepEqual(visible("undated"), [at(3)]);
+  assert.deepEqual(visible("incomplete", "수연"), [at(3)]);
+});
+
+test("할 일 편집은 근거와 다른 항목을 유지하고 완료 여부만 바뀌면 검토 표시도 남긴다", () => {
+  const task = {
+    text: "<일정>",
+    source: 1,
+    due: "",
+    owner: '"이름"',
+    done: false,
+  };
+  const record = {
+    title: "<회의>",
+    date: "2026-05-09",
+    tasks: [task],
+    reviewed: true,
+    segments: [{ text: "<공유>", start: 14, speaker: "<발언자>" }],
+  };
+  assert.equal(taskUpdate(record, 0, { done: true }).reviewed, true);
+  const changed = taskUpdate(record, 0, { owner: "지윤" });
+  assert.equal(changed.reviewed, false);
+  assert.equal(changed.tasks[0].source, 1);
+  assert.equal(task.owner, '"이름"');
+  const html = taskForm(record, 0);
+  assert.match(html, /근거 재확인/);
+  assert.doesNotMatch(html, /<발언자>|<공유>|<일정>|<회의>/);
+  assert.match(html, /&quot;이름&quot;/);
+});
+
+test("다시 정리할 때 선택한 목록만 남기고 빈 목록은 새 결과를 사용한다", () => {
+  const old = {
+    tasks: [{ text: "기존", done: true, owner: "단비" }],
+    decisions: [],
+    reviewed: true,
+  };
+  const fresh = {
+    tasks: [{ text: "새 일" }],
+    decisions: [{ text: "확정" }],
+    summary: "새 요약",
+  };
+  const kept = retainEntries(old, fresh, new Set(["tasks", "decisions"]));
+  assert.equal(kept.reviewed, false);
+  assert.deepEqual(kept.tasks, old.tasks);
+  assert.deepEqual(kept.decisions, fresh.decisions);
+  kept.tasks[0].done = false;
+  assert.equal(old.tasks[0].done, true);
+  assert.deepEqual(retainEntries(old, fresh, new Set()).tasks, fresh.tasks);
 });

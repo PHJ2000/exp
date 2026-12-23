@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import tempfile
 import threading
@@ -141,6 +143,54 @@ class ServerTests(unittest.TestCase):
             self.call(headers={"Content-Length": str(20 * 1024**2)})[0], 413
         )
         self.assertEqual(self.call({"action": "read", "id": "z" * 32})[0], 400)
+
+    def test_filtered_tasks_use_full_text_order_and_omit_other_data(self):
+        def create(title, owner):
+            doc = sample()
+            doc["title"] = title
+            doc["tasks"][0].update(owner=owner, text="+계획 " + "가" * 400 + " 끝")
+            doc["tasks"][1].update(done=True, due="")
+            doc["notes"] = "비공개 메모"
+            doc["segments"][0]["text"] = "비공개 녹취"
+            return self.call({"action": "import", "doc": doc})[1]
+
+        a = create("=1", "@기획")
+        b = create('후속, "공개"', "-운영")
+        entries = [
+            {"id": r["id"], "rev": r["rev"], "index": index}
+            for r, index in [(a, 1), (b, 0), (a, 0)]
+        ]
+        payload = {"action": "task_csv", "rows": entries}
+        status, result, _ = self.call(payload)
+        self.assertEqual(status, 200)
+        self.assertTrue(result["file"].startswith("\ufeff"))
+        self.assertNotIn("비공개", result["file"])
+        rows = list(csv.reader(io.StringIO(result["file"][1:])))
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(rows[1][0:2], ["완료", ""])
+        self.assertEqual(rows[2][5], b["doc"]["title"])
+        self.assertEqual(rows[2][2], "'-운영")
+        self.assertEqual(rows[3][5], "'=1")
+        self.assertEqual(rows[3][2], "'@기획")
+        self.assertEqual(rows[3][3], "'" + a["doc"]["tasks"][0]["text"])
+        self.assertEqual(self.call({"action": "save", **a})[0], 200)
+        status, result, _ = self.call(payload)
+        self.assertEqual(status, 409)
+        self.assertNotIn("file", result)
+
+    def test_task_export_rejects_outdated_or_malformed_rows(self):
+        doc = self.call({"action": "import", "doc": sample()})[1]
+        item = {"id": doc["id"], "rev": doc["rev"], "index": 0}
+        for bad in (
+            None, [], {}, [1], [{}], [item] * 2001, [item, item],
+            [{**item, "index": -1}], [{**item, "index": 4}],
+            [{**item, "index": True}], [{**item, "rev": True}],
+            [{**item, "rev": 2**64}], [{**item, "id": []}],
+        ):
+            self.assertEqual(self.call({"action": "task_csv", "rows": bad})[0], 400)
+        self.assertEqual(self.call({"action": "archive", **doc})[0], 200)
+        payload = {"action": "task_csv", "rows": [{**item, "rev": 2}]}
+        self.assertEqual(self.call(payload)[0], 409)
 
     def test_workflow(self):
         status, item, _ = self.call(
