@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { dateNow } from "./ui.js";
+import { $, dateNow } from "./ui.js";
 import { collectionPreview } from "./library.js";
 
 // 잘못된 바이트를 대체 문자로 바꾸면 원문과 백업이 조용히 달라진다.
@@ -62,9 +62,36 @@ export function exportLibrary(showDialog) {
   );
 }
 
-export function exportTasks(rows, showDialog) {
+function checkTaskCount(rows) {
   if (rows.length > 2000)
     throw Error("검색과 상태로 내보낼 할 일을 2,000개 이하로 좁혀 주세요.");
+}
+
+export async function exportAgenda(rows, showDialog) {
+  checkTaskCount(rows);
+  const today = dateNow();
+  const load = () => api("task_agenda", { rows, today });
+  const preview = await load();
+  showDialog(
+    "다음 회의 안건",
+    `<p>조회한 미완료 작업 ${rows.length}개를 기한별로 모았어요. 완료한 작업과 원문 발언, 메모는 빠집니다.</p>
+     <label for="agendaText">저장할 내용</label>
+     <textarea readonly rows="10" id="agendaText"></textarea>
+     <p class="sub">평문 파일에 담당자와 회의 제목이 들어갑니다. 공유 전에 내용을 확인하세요.</p>`,
+    "안건 저장 (.md)",
+    async () => {
+      // 미리보기와 저장 사이에 다른 탭에서 바뀐 회의는 다시 조회한다.
+      const latest = await load();
+      if (latest.file !== preview.file)
+        throw Error("안건이 달라졌습니다. 새로 고침 후 다시 확인하세요.");
+      download(latest.file, ".md", "text/markdown;charset=utf-8", "다음 회의 안건", today);
+    },
+  );
+  $("#agendaText").value = preview.file;
+}
+
+export function exportTasks(rows, showDialog) {
+  checkTaskCount(rows);
   showDialog(
     "할 일 CSV 저장",
     `<p>현재 목록의 할 일 ${rows.length}개를 기한 순으로 저장합니다. 할 일 전체 문장, 담당자, 기한, 완료 여부, 회의 제목과 날짜, 검토 상태가 들어갑니다.</p>

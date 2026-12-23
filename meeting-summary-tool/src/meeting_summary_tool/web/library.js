@@ -12,6 +12,7 @@ export function listMarkup(items, page, query, type, today = dateNow()) {
   const id = (m) => `data-id="${m.id}"`;
   let count, html;
   const selection = [];
+  const pending = [];
   if (page === "tasks") {
     // 필터를 통과한 일만 복제하고 체크박스에는 원래 회의의 인덱스를 유지한다.
     const tasks = [];
@@ -29,8 +30,11 @@ export function listMarkup(items, page, query, type, today = dateNow()) {
       });
     }
     tasks.sort((a, b) => (a.due || "z").localeCompare(b.due || "z"));
-    for (const { m, i } of tasks)
-      selection.push({ id: m.id, rev: m.rev, index: i });
+    for (const { m, i, done } of tasks) {
+      const ref = { id: m.id, rev: m.rev, index: i };
+      selection.push(ref);
+      if (!done) pending.push(ref);
+    }
     count = `할 일 ${tasks.length}개`;
     html =
       tasks
@@ -79,7 +83,7 @@ export function listMarkup(items, page, query, type, today = dateNow()) {
         page === "library" ? button("new", "새 회의", "plus", "primary") : "",
       );
   }
-  return { count, html, selection };
+  return { count, html, selection, pending };
 }
 
 export function taskForm(record, index) {

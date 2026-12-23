@@ -1200,6 +1200,12 @@ dialog .fields {
   margin-bottom: 14px;
 }
 .resultbar #results { margin: 0; }
+#agendaText {
+  height: clamp(8rem, 36vh, 24rem);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  resize: vertical;
+}
 .follow-fields {
   overflow-wrap: anywhere;
   gap: 14px;

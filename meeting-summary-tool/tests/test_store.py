@@ -198,6 +198,67 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 409)
         self.assertNotIn("file", result)
 
+    def agenda_case(self):
+        doc = sample()
+        doc.update(notes="개인 메모", title="기획 #1", attendees=["별도 참석자"])
+        doc["segments"][0]["text"] = "개인 발언"
+        doc["tasks"] = [
+            {**doc["tasks"][0], "text": name, "owner": owner, "due": due, "done": done}
+            for name, owner, due, done in [
+                ("다음 일정", "소라", "2027-01-03", False),
+                ("처리함", "비공개", "2026-12-24", True),
+                ("미지정", "", "", False),
+                ("이전 일정", "기획팀", "2026-12-12", False),
+                ("<확인> " + "나" * 400 + " 끝", "영희", "2026-12-24", False),
+                ("먼저 논의", "[팀장]", "2027-01-01", False),
+            ]
+        ]
+        record = self.call({"action": "import", "doc": doc})[1]
+        rows = [
+            {"id": record["id"], "rev": record["rev"], "index": i}
+            for i in range(6)
+        ]
+        return record, {"action": "task_agenda", "rows": rows, "today": "2026-12-24"}
+
+    def test_agenda_groups_open_tasks_without_private_notes_or_completed_rows(self):
+        record, request = self.agenda_case()
+        status, response, _ = self.call(request)
+        self.assertEqual(status, 200)
+        body = response["file"]
+        self.assertEqual(body.count("- [ ]"), 5)
+        self.assertIn("미완료 5건", body)
+        self.assertIn("담당 미정 · 기한 미정", body)
+        self.assertIn("&lt;확인&gt; " + "나" * 400 + " 끝", body)
+        self.assertIn(r"기획 \#1", body)
+        self.assertIn(r"\[팀장\]", body)
+        self.assertIn("## 예정 · 2건", body)
+        order = ["이전 일정", "오늘 기한", "먼저 논의", "다음 일정", "미지정"]
+        self.assertEqual(sorted(order, key=body.index), order)
+        for secret in ("개인 발언", "개인 메모", "별도 참석자", "처리함", "비공개", record["id"]):
+            self.assertNotIn(secret, body)
+        self.assertEqual(self.call({"action": "read", "id": record["id"]})[1], record)
+
+    def test_agenda_rejects_stale_preview_and_archived_meetings(self):
+        for action in ("archive", "save"):
+            record, request = self.agenda_case()
+            self.assertEqual(self.call(request)[0], 200)
+            record["doc"]["tasks"][0]["done"] = True
+            self.assertEqual(self.call({"action": action, **record})[0], 200)
+            status, result, _ = self.call(request)
+            self.assertEqual(status, 409)
+            self.assertNotIn("file", result)
+
+    def test_agenda_rejects_impossible_day_empty_and_duplicate_selections(self):
+        _, request = self.agenda_case()
+        rows = request["rows"]
+        for change in (
+            {"rows": [rows[1]]}, {"rows": []}, {"rows": rows * 2},
+            {"today": "2026-02-29"}, {"today": None},
+        ):
+            status, result, _ = self.call({**request, **change})
+            self.assertEqual(status, 400)
+            self.assertNotIn("file", result)
+
     def test_task_export_rejects_outdated_or_malformed_rows(self):
         doc = self.call({"action": "import", "doc": sample()})[1]
         item = {"id": doc["id"], "rev": doc["rev"], "index": 0}

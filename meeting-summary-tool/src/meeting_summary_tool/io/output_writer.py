@@ -54,6 +54,38 @@ def _escape(value):
     return re.sub(r"([\\\[\]*_~`#|!])", r"\\\1", text)
 
 
+def task_agenda(rows, today):
+    """조회한 할 일에서 미완료 항목만 골라 다음 회의용으로 정리한다."""
+    day = date_value(today)
+    groups = {"기한 지남": [], "오늘 기한": [], "예정": [], "기한 미정": []}
+    for status, due, owner, text, meeting_day, title, review in rows:
+        if status != "미완료":
+            continue
+        if not due:
+            group = "기한 미정"
+        elif due < day:
+            group = "기한 지남"
+        else:
+            group = "오늘 기한" if due == day else "예정"
+        action = (
+            f"- [ ] {_escape(text)}\n"
+            f"  - 담당 {_escape(owner) if owner else '미정'} · 기한 {due or '미정'}\n"
+            f"  - {_escape(title)} · {meeting_day} · {review}\n"
+            "  - 논의 결과 및 다음 조치\n"
+        )
+        groups[group].append((due, action))
+
+    count = sum(len(items) for items in groups.values())
+    if not count:
+        raise ValueError("조회한 할 일 중 미완료 항목이 없습니다.")
+    lines = ["# 다음 회의 안건", "", f"{day} 기준 · 미완료 {count}건", ""]
+    for heading, items in groups.items():
+        if items:
+            lines.extend([f"## {heading} · {len(items)}건", ""])
+            lines.extend(action for _, action in sorted(items, key=lambda row: row[0]))
+    return "\n".join(lines)
+
+
 def _clock(seconds):
     if seconds is None:
         return ""

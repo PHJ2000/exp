@@ -257,3 +257,24 @@ test("다시 정리할 때 선택한 목록만 남기고 빈 목록은 새 결�
   assert.equal(old.tasks[0].done, true);
   assert.deepEqual(retainEntries(old, fresh, new Set()).tasks, fresh.tasks);
 });
+
+test("다음 회의 안건은 검색에 남은 미완료 항목만 기한순으로 추린다", () => {
+  const record = {
+    id: "current", rev: 3, archived: false, title: "개발",
+    date: "2026-06-01",
+    tasks: [
+      { text: "다음 작업", done: false, owner: "민서", due: "" },
+      { text: "끝", done: true, owner: "민서", due: "2026-06-08" },
+      { text: "오늘", done: false, owner: "민서", due: "2026-06-09" },
+      { text: "다른 작업", done: false, owner: "기획", due: "" },
+    ],
+  };
+  const rows = [record, { ...record, id: "old", archived: true }];
+  const output = listMarkup(rows, "tasks", "민서", "", "2026-06-09");
+  assert.equal(output.selection.length, 3);
+  assert.deepEqual(output.pending, [
+    { id: "current", rev: 3, index: 2 },
+    { id: "current", rev: 3, index: 0 },
+  ]);
+  assert.deepEqual(listMarkup(rows, "tasks", "", "done").pending, []);
+});

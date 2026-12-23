@@ -80,6 +80,7 @@ module.exports = async function followup(p, act, width, url, engine) {
   await closed();
   assert.equal(await p.locator(".taskrow").count(), 0);
   assert.ok(await p.locator('[data-do="exportTasks"]').isDisabled());
+  assert.ok(await p.locator('[data-do="exportAgenda"]').isDisabled());
   await p.selectOption("#filter", "open");
   await p.locator("#search").fill("서연");
   await act("exportTasks");
@@ -89,7 +90,26 @@ module.exports = async function followup(p, act, width, url, engine) {
   assert.ok(csv.includes(title));
   assert.doesNotMatch(csv, /보류하기로|명단을 공유/);
   await closed();
-  console.log("후속 작업 수정·미정 필터·내보내기 통과", engine, width);
+  await act("exportAgenda");
+  const preview = p.locator("#agendaText");
+  await preview.waitFor();
+  const content = await preview.inputValue();
+  assert.match(content, /# 다음 회의 안건/);
+  assert.match(content, /담당 서연 · 기한 2027-01-04/);
+  assert.ok(content.includes(title));
+  assert.doesNotMatch(content, /보류하기로|명단을 공유/);
+  assert.ok(await preview.evaluate((el) => el.readOnly && el.closest("dialog").scrollWidth <= innerWidth));
+  if (process.env.CHECKS_DIR && width === 820)
+    await p.locator("#modal").screenshot({path:path.join(process.env.CHECKS_DIR, `agenda-${engine}.png`)});
+  await act("closeDialog");
+  await closed();
+  await act("exportAgenda");
+  await preview.waitFor();
+  const [agenda] = await Promise.all([p.waitForEvent("download"),submit()]);
+  assert.equal(fs.readFileSync(await agenda.path(), "utf8"), content);
+  assert.match(agenda.suggestedFilename().normalize("NFC"), /다음[ _]회의[ _]안건\.md$/);
+  await closed();
+  console.log("후속 작업 수정·미정 필터·CSV와 안건 미리보기·저장 통과", engine, width);
 };
 
 module.exports.regenerate = async (p, act) => {

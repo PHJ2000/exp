@@ -20,7 +20,7 @@ from .collection import LIMIT as MAX_BACKUP
 from .collection import export_library, restore_library
 from .evidence import find_missing, inspect_record
 from .io.imports import AUDIO_TYPES, import_text
-from .io.output_writer import markdown, task_csv
+from .io.output_writer import markdown, task_agenda, task_csv
 from .models import AudioInput
 from .records import clean_record, date_value, extract, regenerate, text
 from .store import Conflict, Library, Missing
@@ -86,6 +86,9 @@ class Book(ThreadingHTTPServer):
             }
         if task == "task_csv":
             return {"file": task_csv(self.library.selected_tasks(params.get("rows")))}
+        if task == "task_agenda":
+            rows = self.library.selected_tasks(params.get("rows"))
+            return {"file": task_agenda(rows, params.get("today"))}
         if task == "create":
             meta = parse_metadata(params)
             name = text(params.get("filename", "input.txt"), 255)

@@ -1,7 +1,7 @@
 import { api } from "./api.js";
 import { $, $$, esc, icon, dateNow, shortDate, stamp, attr, button, blank } from "./ui.js";
 import { listMarkup, isLate, taskForm, taskUpdate, retainEntries } from "./library.js";
-import { exportFile, exportsDialog, exportLibrary, exportTasks, readBackup, readText, reviewCollection } from "./transfer.js";
+import { exportFile, exportsDialog, exportLibrary, exportAgenda, exportTasks, readBackup, readText, reviewCollection } from "./transfer.js";
 import { Draft } from "./draft.js";
 import { marker, groupNames, createInspection, inspectionMarkup, matchesSource } from "./evidence.js";
 import { recordingTypes, setRecording, updateRecording, attachPlayer, stopPlayback } from "./recording.js";
@@ -238,7 +238,7 @@ async function make() {
     throw e;
   }
 }
-let visibleTasks = [];
+let visibleTasks = [], pendingTasks = [];
 function library() {
   const archive = page === "archived",
     task = page === "tasks";
@@ -247,7 +247,7 @@ function library() {
   main.innerHTML = `<div class="sheet"><div class="headline"><div><h1>${title}</h1><p>${task ? "기한 순으로 정리했어요. 확인·수정에서 연결된 발언과 할 일 전체를 볼 수 있습니다." : archive ? "보관한 회의를 복원하거나 영구 삭제할 수 있습니다." : "제목, 참석자와 할 일로 회의록을 찾으세요."}</p></div></div>
  <div class="filters"><input type="search" aria-label="검색" id="search" placeholder="${task ? "할 일이나 담당자 검색" : "회의 제목, 참석자, 할 일 검색"}">
  <select id="filter" aria-label="상태 선택">${task ? '<option value="open">미완료</option><option value="late">기한 지남</option><option value="today">오늘 기한</option><option value="incomplete">정보 미정</option><option value="unassigned">담당 미정</option><option value="undated">기한 미정</option><option value="done">완료</option><option value="">전체</option>' : '<option value="">전체 상태</option><option value="draft">검토 전</option><option value="reviewed">검토 완료</option>'}</select></div>
- <div class="resultbar"><p id="results" aria-live="polite"></p>${task ? button("exportTasks", "조회 결과 CSV", "down", "small") : items.length ? button("exportLibrary", "전체 백업", "down", "small") : ""}</div><div id="list" class="list"></div></div>`;
+ <div class="resultbar"><p id="results" aria-live="polite"></p>${task ? `<div class="task-actions">${button("exportAgenda", "다음 회의 안건", "ref", "small")}${button("exportTasks", "조회 결과 CSV", "down", "small")}</div>` : items.length ? button("exportLibrary", "전체 백업", "down", "small") : ""}</div><div id="list" class="list"></div></div>`;
   $("#filter").onchange = drawList;
   $("#search").oninput = drawList;
   drawList();
@@ -257,7 +257,11 @@ function drawList() {
   $("#results").textContent = result.count;
   $("#list").innerHTML = result.html;
   visibleTasks = result.selection;
-  if (page === "tasks") $('[data-do="exportTasks"]').disabled = !visibleTasks.length;
+  pendingTasks = result.pending;
+  if (page === "tasks") {
+    $('[data-do="exportTasks"]').disabled = !visibleTasks.length;
+    $('[data-do="exportAgenda"]').disabled = !pendingTasks.length;
+  }
 }
 async function readTask(id, index) {
   const ref = items.find((r) => r.id === id);
@@ -850,6 +854,7 @@ async function click(el) {
   }
   if (action === "editTask") return editTask(id, i);
   if (action === "exportLibrary") return exportLibrary(showDialog);
+  if (action === "exportAgenda") return exclusive(() => exportAgenda(pendingTasks, showDialog));
   if (action === "exportTasks") return exportTasks(visibleTasks, showDialog);
   if (action === "refresh") {
     await exclusive(refresh);
