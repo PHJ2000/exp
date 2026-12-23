@@ -16,6 +16,8 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import unquote
 
+from .collection import LIMIT as MAX_BACKUP
+from .collection import export_library, restore_library
 from .evidence import find_missing, inspect_record
 from .io.imports import AUDIO_TYPES, import_text
 from .io.output_writer import markdown, task_csv
@@ -175,7 +177,8 @@ class Handler(BaseHTTPRequestHandler):
             )
         ):
             return self.fail(403, "앱을 실행한 터미널의 주소로 다시 여세요.")
-        if self.path not in ("/api", "/audio"):
+        collection = self.path == "/collection"
+        if not collection and self.path not in ("/api", "/audio"):
             return self.fail(404, "지원하지 않는 요청입니다.")
         length = self.headers.get("Content-Length", "")
         audio = self.path == "/audio"
@@ -185,17 +188,30 @@ class Handler(BaseHTTPRequestHandler):
         ):
             return self.fail(400, "파일 크기를 확인할 수 없습니다.")
         size = int(length)
-        if not 0 < size <= (MAX_AUDIO if audio else MAX_JSON):
+        if collection and not 0 < size <= MAX_BACKUP:
+            return self.fail(413, "64 MiB 이내의 전체 백업 파일을 선택하세요.")
+        if not collection and not 0 < size <= (MAX_AUDIO if audio else MAX_JSON):
             return self.fail(
                 413, "파일이 비었거나 너무 큽니다. 음성은 128 MiB까지 지원합니다."
             )
         try:
-            if audio:
+            if collection:
+                if self.headers.get_content_type() != "application/octet-stream":
+                    return self.fail(415, "회의첩 전체 백업 파일을 선택하세요.")
+                result = restore_library(
+                    self.server.library, self.receive(size), self.headers.get("X-Book-Review")
+                )
+            elif audio:
                 result = self.upload(size)
             else:
                 if self.headers.get_content_type() != "application/json":
                     return self.fail(415, "JSON 요청만 지원합니다.")
-                result = self.server.call(json.loads(self.receive(size)))
+                params = json.loads(self.receive(size))
+                if params == {"action": "export_library"}:
+                    return self.send_body(
+                        export_library(self.server.library), content_type="application/x-ndjson"
+                    )
+                result = self.server.call(params)
         except Conflict as exc:
             return self.fail(409, str(exc))
         except Missing as exc:

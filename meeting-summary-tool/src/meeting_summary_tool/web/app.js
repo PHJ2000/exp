@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { $, $$, esc, icon, dateNow, shortDate, stamp, attr, button, blank } from "./ui.js";
-import { listMarkup, isLate, taskForm, taskUpdate, retainEntries } from "./library.js";
+import { listMarkup, isLate, taskForm, taskUpdate, retainEntries, collectionPreview } from "./library.js";
 import { Draft } from "./draft.js";
 import { marker, groupNames, createInspection, inspectionMarkup, matchesSource } from "./evidence.js";
 import { recordingTypes, setRecording, updateRecording, attachPlayer, stopPlayback } from "./recording.js";
@@ -241,7 +241,7 @@ function library() {
   main.innerHTML = `<div class="sheet"><div class="headline"><div><h1>${title}</h1><p>${task ? "기한 순으로 정리했어요. 확인·수정에서 연결된 발언과 할 일 전체를 볼 수 있습니다." : archive ? "보관한 회의를 복원하거나 영구 삭제할 수 있습니다." : "제목, 참석자와 할 일로 회의록을 찾으세요."}</p></div></div>
  <div class="filters"><input type="search" aria-label="검색" id="search" placeholder="${task ? "할 일이나 담당자 검색" : "회의 제목, 참석자, 할 일 검색"}">
  <select id="filter" aria-label="상태 선택">${task ? '<option value="open">미완료</option><option value="late">기한 지남</option><option value="today">오늘 기한</option><option value="incomplete">정보 미정</option><option value="unassigned">담당 미정</option><option value="undated">기한 미정</option><option value="done">완료</option><option value="">전체</option>' : '<option value="">전체 상태</option><option value="draft">검토 전</option><option value="reviewed">검토 완료</option>'}</select></div>
- <div class="resultbar"><p id="results" aria-live="polite"></p>${task ? button("exportTasks", "조회 결과 CSV", "down", "small") : ""}</div><div id="list" class="list"></div></div>`;
+ <div class="resultbar"><p id="results" aria-live="polite"></p>${task ? button("exportTasks", "조회 결과 CSV", "down", "small") : items.length ? button("exportLibrary", "전체 백업", "down", "small") : ""}</div><div id="list" class="list"></div></div>`;
   $("#filter").onchange = drawList;
   $("#search").oninput = drawList;
   drawList();
@@ -915,6 +915,16 @@ async function click(el) {
     return;
   }
   if (action === "editTask") return editTask(id, i);
+  if (action === "exportLibrary") {
+    showDialog("저장된 회의 전체 백업",
+      `<p>검색 조건과 관계없이 보관함까지 한 파일에 저장합니다. 원문과 메모, 참석자, 할 일이 포함된 평문입니다. 연결한 녹음은 제외됩니다.</p>
+       <p class="sub">회의 1,000건, 64 MiB까지 지원합니다. 내려받은 JSONL 파일은 백업 불러오기에서 확인하세요.</p>`,
+      "전체 백업 저장", () => duringTransfer(async () => {
+        const file = await api("export_library");
+        download(file, ".jsonl", "application/x-ndjson", "회의첩 전체", dateNow());
+      }));
+    return;
+  }
   if (action === "exportTasks") return exportTasks();
   if (action === "refresh") {
     await refresh();
@@ -1108,10 +1118,46 @@ main.addEventListener("input", (e) => {
 main.addEventListener("change", (e) => {
   if (e.target.matches("[data-task]")) changeTask(e.target);
 });
+async function duringTransfer(task) {
+  busySet(true);
+  try {
+    return await task();
+  } finally {
+    busySet(false);
+  }
+}
+
+async function reviewCollection(file) {
+  if (file.size > 64 * 1024 ** 2)
+    throw Error("64 MiB 이내의 전체 백업 파일을 선택하세요.");
+  const { rows, review } = await duringTransfer(() => api("collection", {}, file));
+  const { count, html } = collectionPreview(rows);
+  showDialog("전체 백업 확인", html, count ? count + "건 추가" : "", () =>
+    duringTransfer(async () => {
+      await api("collection", { review }, file);
+      try {
+        await refresh();
+        if (["library", "archived", "tasks"].includes(page)) drawList();
+        toast("회의 " + count + "건을 추가했습니다.");
+      } catch {
+        modal.close();
+        error("복원했습니다. 회의 목록은 새로 고침 후 확인하세요.");
+      }
+    }));
+  modal.addEventListener("close", () => {
+    if (!modal.open) $("#modalBody").replaceChildren();
+  }, { once: true });
+}
+
 $("#restoreFile").onchange = async (e) => {
   const file = e.target.files[0];
-  if (!file) return;
+  if (!file || busy) return;
+  e.target.value = "";
   try {
+    if (/\.jsonl$/i.test(file.name)) {
+      await reviewCollection(file);
+      return;
+    }
     if (file.size > 12 * 1024 ** 2)
       throw Error("12 MiB 이내의 백업 파일을 선택하세요.");
     const backup = JSON.parse(await file.text());

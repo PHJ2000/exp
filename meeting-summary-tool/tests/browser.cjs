@@ -238,6 +238,7 @@ async function run() {
         await require("./restore.cjs").checkConflict(p, act, url, "예제 " + width);
       await act("archive");
       await p.locator("#search").waitFor();
+      await require("./collection.cjs")(p, act, width, engine);
       assert.deepEqual(errors, []);
       await context.close();
       console.log("구간 재생·연결 해제·누락 추가·근거 수정·되돌리기·재열기·백업 통과", engine, width);

@@ -1231,3 +1231,17 @@ dialog .fields {
   .task-date { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .task-date button { justify-self: end; }
 }
+
+.backup-preview {
+  max-height: min(38vh, 19rem);
+  overflow: auto;
+  padding: 0 0.85rem 0 2.3rem;
+  border-block: 1px solid var(--edge);
+  overflow-wrap: anywhere;
+}
+.backup-preview li {
+  padding: 0.5rem 0;
+}
+.backup-preview span {
+  font-size: 0.86rem;
+}

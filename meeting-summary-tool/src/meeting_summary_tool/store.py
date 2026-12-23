@@ -31,6 +31,17 @@ def _stamp():
     return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
+def insert_record(db, doc, archived=False):
+    """검사한 문서를 주어진 트랜잭션에 새 번호로 추가한다."""
+    uid = secrets.token_hex(16)
+    data, overview = _pack(doc)
+    db.execute(
+        "INSERT INTO records(id,updated,data,overview,archived) VALUES(?,?,?,?,?)",
+        (uid, _stamp(), data, overview, int(archived)),
+    )
+    return uid
+
+
 class Library:
     def __init__(self, folder: Path):
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -126,13 +137,8 @@ class Library:
         return selected
 
     def create(self, doc):
-        uid = secrets.token_hex(16)
-        data, overview = _pack(clean_record(doc))
         with self.session() as db:
-            db.execute(
-                "INSERT INTO records(id,updated,data,overview) VALUES(?,?,?,?)",
-                (uid, _stamp(), data, overview),
-            )
+            uid = insert_record(db, clean_record(doc))
         return self.read(uid)
 
     def change(self, uid, rev, action, doc=None):

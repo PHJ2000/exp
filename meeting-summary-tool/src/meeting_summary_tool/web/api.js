@@ -10,7 +10,10 @@ export async function api(action, fields = {}, file = null) {
     "X-Book-Key": token,
     "Content-Type": file ? "application/octet-stream" : "application/json",
   };
-  if (file) {
+  const collection = action === "collection";
+  if (collection) {
+    if (fields.review) headers["X-Book-Review"] = fields.review;
+  } else if (file) {
     const { language, ...meta } = fields;
     headers["X-Metadata"] = encodeURIComponent(JSON.stringify(meta));
     headers["X-Language"] = language;
@@ -18,7 +21,7 @@ export async function api(action, fields = {}, file = null) {
   }
   let res;
   try {
-    res = await fetch(file ? "/audio" : "/api", {
+    res = await fetch(collection ? "/collection" : file ? "/audio" : "/api", {
       method: "POST",
       headers,
       body: file ?? JSON.stringify({ action, ...fields }),
@@ -29,6 +32,7 @@ export async function api(action, fields = {}, file = null) {
       "앱 연결이 끊겼습니다. 실행한 터미널을 확인하세요. 편집 중이면 JSON 백업을 먼저 받아 두세요.",
     );
   }
+  if (res.ok && action === "export_library") return res.blob();
   const payload = await res.json().catch(() => ({
     error: "요청을 읽지 못했습니다. 파일이나 회의 정보의 크기를 줄여 보세요.",
   }));

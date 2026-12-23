@@ -111,6 +111,26 @@ class ServerTests(unittest.TestCase):
             raw = json.loads(raw)
         return reply.status, raw, reply.headers
 
+    def test_full_backup_requires_session_and_preview(self):
+        self.server.library.create(sample())
+        status, raw, response = self.call({"action": "export_library"})
+        self.assertEqual(status, 200)
+        self.assertEqual(response["Cache-Control"], "no-store")
+        self.assertNotIn(self.server.token.encode(), raw)
+        headers = {"Content-Type": "application/octet-stream"}
+        self.assertEqual(self.call(path="/collection", body=raw)[0], 415)
+        for extra, expected in (
+            ({"Origin": "null"}, 403),
+            ({"X-Book-Key": ""}, 403),
+            ({"X-Book-Review": "unknown"}, 409),
+            ({}, 200),
+        ):
+            status, _, _ = self.call(
+                path="/collection", body=raw, headers={**headers, **extra}
+            )
+            self.assertEqual(status, expected)
+        self.assertEqual(len(self.server.library.list()), 1)
+
     def test_static_py_resources(self):
         for asset in [
             "/", "/app.js", "/style.css", "/icon.svg",

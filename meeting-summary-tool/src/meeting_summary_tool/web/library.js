@@ -130,3 +130,25 @@ export function retainEntries(original, generated, keep) {
   }
   return result;
 }
+
+export function collectionPreview(rows) {
+  const added = rows.filter((row) => !row.duplicate);
+  const similar = added.filter((row) => row.similar).length;
+  const list = rows
+    .map((row) => {
+      const status = row.duplicate
+        ? "건너뜀"
+        : row.similar
+          ? "동일 제목 · 추가"
+          : "추가";
+      return `<li><span>${esc(row.date)} · ${row.archived ? "보관함" : "회의록"} · ${status}</span><br>${esc(row.title)}</li>`;
+    })
+    .join("");
+  return {
+    count: added.length,
+    html: `<p>총 ${rows.length}건 중 <strong>추가 ${added.length}건</strong> · 중복 ${rows.length - added.length}건</p>
+      <p class="sub">내용과 보관 상태가 같은 회의는 건너뜁니다. 기존 회의는 변경하지 않습니다.</p>
+      ${similar ? `<p class="notice">같은 날짜와 제목의 회의 ${similar}건은 내용이나 보관 상태가 달라 별도로 추가합니다.</p>` : ""}
+      <ol class="backup-preview" tabindex="0" aria-label="회의별 복원 결과 미리보기">${list}</ol>`,
+  };
+}
